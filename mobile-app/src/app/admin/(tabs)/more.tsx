@@ -11,6 +11,14 @@ export default function MoreScreen() {
       <Text style={styles.name}>{admin?.name}</Text>
       <Text style={styles.email}>{admin?.email}</Text>
 
+      <TouchableOpacity style={styles.button} onPress={() => router.push('/admin/plans' as any)}>
+        <Text style={styles.buttonText}>Plans</Text>
+      </TouchableOpacity>
+
+            <TouchableOpacity style={styles.button} onPress={() => router.push('/admin/banners' as any)}>
+        <Text style={styles.buttonText}>Ads</Text>
+      </TouchableOpacity>
+
       <TouchableOpacity style={styles.button} onPress={() => router.push('/admin/rates')}>
         <Text style={styles.buttonText}>Daily Rates</Text>
       </TouchableOpacity>

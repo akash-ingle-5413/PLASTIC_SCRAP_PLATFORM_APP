@@ -5,7 +5,9 @@ import { router } from 'expo-router';
 // e.g. 'http://192.168.1.42:4000/api', or 'http://10.0.2.2:4000/api' on Android Emulator.
 // export const API_BASE_URL = 'http://192.168.1.38:4000/api';
 // export const API_BASE_URL = 'http://192.168.1.41:4000/api';
-export const API_BASE_URL = 'http://10.84.182.205:4000/api';
+export const API_BASE_URL = 'http://192.168.1.38:4000/api';
+// Lets userApi.ts log the user out when the server says "opened on another phone"
+export const authEvents: { onLoggedOut: (() => void) | null } = { onLoggedOut: null };
 export interface ActiveUser {
   id: string;
   fullName: string;
@@ -71,6 +73,8 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     setManualVerifiedOverride(null);
     router.replace('/login');
   };
+    
+  authEvents.onLoggedOut = logoutUser;
 
    const syncUserFromServer = async () => {
     if (!currentUser?.token) return;

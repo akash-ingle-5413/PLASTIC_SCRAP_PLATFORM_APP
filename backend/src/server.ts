@@ -130,6 +130,89 @@ function hasContactInfo(text: string): boolean {
 }
 
 // Checks the user's token and loads the account level (SRD 2.2)
+// async function requireUser(req: Request, res: Response, next: NextFunction) {
+//   const header = req.headers.authorization || '';
+//   const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+//   if (!token) {
+//     res.status(401).json({ error: 'Not logged in.' });
+//     return;
+//   }
+//   try {
+//     const payload = jwt.verify(token, JWT_SECRET) as { id: number; role: string };
+//     if (payload.role !== 'user') {
+//       res.status(403).json({ error: 'Not allowed.' });
+//       return;
+//     }
+//     const [rows] = await db.query<RowDataPacket[]>(
+//       'SELECT id, account_status, plan_expires_at FROM users WHERE id = ? LIMIT 1',
+//       [payload.id]
+//     );
+//     const u = rows[0];
+//     if (!u || u.account_status === 'blocked') {
+//       res.status(403).json({ error: 'Your account is blocked. Contact admin.' });
+//       return;
+//     }
+//     res.locals.userId = u.id;
+//     res.locals.isSubscriber =
+//       !!u.plan_expires_at && new Date(u.plan_expires_at).getTime() > Date.now();
+//     next();
+//   } catch {
+//     res.status(401).json({ error: 'Session expired. Please log in again.' });
+//   }
+// }
+
+// What a user's plan allows, read from the plans tables the admin controls
+type PlanInfo = {
+  id: number;
+  name: string;
+  isFree: boolean;
+  activeOfferLimit: number;
+  photosPerOffer: number;
+  contactsPerMonth: number;
+  validityOptions: number[];
+  features: Record<string, boolean>;
+};
+
+// A user with no plan, or an expired plan, gets the Free plan
+async function loadPlanForUser(userId: number): Promise<PlanInfo> {
+  const [paid] = await db.query<RowDataPacket[]>(
+    `SELECT p.* FROM users u
+     JOIN plans p ON p.id = u.plan_id
+     WHERE u.id = ? AND u.plan_expires_at > NOW()
+     LIMIT 1`,
+    [userId]
+  );
+  let plan = paid[0];
+
+  if (!plan) {
+    const [free] = await db.query<RowDataPacket[]>('SELECT * FROM plans WHERE is_free = 1 LIMIT 1');
+    plan = free[0];
+  }
+  if (!plan) throw new Error('The Free plan is missing from the plans table.');
+
+  const [ticks] = await db.query<RowDataPacket[]>(
+    'SELECT feature_key, enabled FROM plan_features WHERE plan_id = ?',
+    [plan.id]
+  );
+  const features: Record<string, boolean> = {};
+  for (const t of ticks) features[t.feature_key] = !!t.enabled;
+
+  return {
+    id: plan.id,
+    name: plan.name,
+    isFree: !!plan.is_free,
+    activeOfferLimit: plan.active_offer_limit,
+    photosPerOffer: plan.photos_per_offer,
+    contactsPerMonth: plan.contacts_per_month,
+    validityOptions: String(plan.offer_validity_options)
+      .split(',')
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isInteger(n) && n > 0),
+    features,
+  };
+}
+
+// Checks the user's token and loads the user's plan (SRD 2.2)
 async function requireUser(req: Request, res: Response, next: NextFunction) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : '';
@@ -138,23 +221,37 @@ async function requireUser(req: Request, res: Response, next: NextFunction) {
     return;
   }
   try {
-    const payload = jwt.verify(token, JWT_SECRET) as { id: number; role: string };
+    const payload = jwt.verify(token, JWT_SECRET) as { id: number; role: string; sid?: string };
     if (payload.role !== 'user') {
       res.status(403).json({ error: 'Not allowed.' });
       return;
     }
     const [rows] = await db.query<RowDataPacket[]>(
-      'SELECT id, account_status, plan_expires_at FROM users WHERE id = ? LIMIT 1',
+      'SELECT id, account_status, active_device_id FROM users WHERE id = ? LIMIT 1',
       [payload.id]
     );
     const u = rows[0];
-    if (!u || u.account_status === 'blocked') {
-      res.status(403).json({ error: 'Your account is blocked. Contact admin.' });
+       if (!payload.sid || u.active_device_id !== payload.sid) {
+      res.status(401).json({
+        error: 'You were logged out because this account was opened on another phone. Please log in again.',
+        code: 'LOGGED_IN_ELSEWHERE',
+      });
       return;
     }
+
+    let plan: PlanInfo;
+    try {
+      plan = await loadPlanForUser(u.id);
+    } catch (planErr) {
+      console.error('Load plan failed:', planErr);
+      res.status(500).json({ error: 'Could not load your plan.' });
+      return;
+    }
+
     res.locals.userId = u.id;
-    res.locals.isSubscriber =
-      !!u.plan_expires_at && new Date(u.plan_expires_at).getTime() > Date.now();
+    res.locals.plan = plan;
+    // true when the user is on a paid plan (kept so the app keeps working)
+    res.locals.isSubscriber = !plan.isFree;
     next();
   } catch {
     res.status(401).json({ error: 'Session expired. Please log in again.' });
@@ -322,6 +419,12 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
       [user.id]
     );
 
+        // One phone per account: a new login replaces the old session
+    const sessionId = user.must_change_pin ? null : crypto.randomBytes(16).toString('hex');
+    if (sessionId) {
+      await db.query('UPDATE users SET active_device_id = ? WHERE id = ?', [sessionId, user.id]);
+    }
+
     res.json({
       message: 'Login successful',
       user: {
@@ -339,9 +442,9 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
         verified: user.verification_status === 'approved',
         status: 'ACTIVE',
         mustChangePin: Boolean(user.must_change_pin),
-        token: user.must_change_pin
-          ? undefined
-          : jwt.sign({ id: user.id, role: 'user' }, JWT_SECRET, { expiresIn: '30d' }),
+           token: sessionId
+          ? jwt.sign({ id: user.id, role: 'user', sid: sessionId }, JWT_SECRET, { expiresIn: '30d' })
+          : undefined,
       },
     });
   } catch (err) {
@@ -797,20 +900,123 @@ app.post('/api/auth/forgot-pin/reset', async (req: Request, res: Response) => {
 // ---------------------------------------------------------------------------
 
 // Dropdown values + the user's level and limit
+// app.get('/api/offers/options', requireUser, (_req: Request, res: Response) => {
+//   const isSubscriber = res.locals.isSubscriber as boolean;
+//   res.json({
+//     ...OFFER_OPTIONS,
+//     isSubscriber,
+//     offerLimit: isSubscriber ? SUBSCRIBER_OFFER_LIMIT : FREE_OFFER_LIMIT,
+//   });
+// });
+// Dropdown values + the user's plan and limits
 app.get('/api/offers/options', requireUser, (_req: Request, res: Response) => {
-  const isSubscriber = res.locals.isSubscriber as boolean;
+  const plan = res.locals.plan as PlanInfo;
   res.json({
     ...OFFER_OPTIONS,
-    isSubscriber,
-    offerLimit: isSubscriber ? SUBSCRIBER_OFFER_LIMIT : FREE_OFFER_LIMIT,
+    validDays: plan.validityOptions,
+    isSubscriber: res.locals.isSubscriber,
+    offerLimit: plan.activeOfferLimit,
+    canPost: plan.features.post_offers === true,
+    planName: plan.name,
   });
 });
 
 // Offers list (SRD 6.1 and 6.2). Poster details only for subscribers, and only
 // when the poster is a subscriber too (SRD 6.3.5.1).
+// app.get('/api/offers', requireUser, async (req: Request, res: Response) => {
+//   const isSubscriber = res.locals.isSubscriber as boolean;
+//   const userId = res.locals.userId as number;
+
+//   const where: string[] = [
+//     "o.status = 'active'",
+//     'o.valid_until > NOW()',
+//     "u.account_status = 'active'",
+//   ];
+//   const params: any[] = [];
+
+//   const type = String(req.query.type ?? '');
+//   if (type === 'buy' || type === 'sell') {
+//     where.push('o.offer_type = ?');
+//     params.push(type);
+//   }
+//   const search = String(req.query.search ?? '').trim().slice(0, 50);
+//   if (search) {
+//     where.push('(o.polymer LIKE ? OR o.grade LIKE ? OR o.city LIKE ?)');
+//     const like = `%${search}%`;
+//     params.push(like, like, like);
+//   }
+//   for (const [key, col] of [
+//     ['polymer', 'o.polymer'],
+//     ['productForm', 'o.product_form'],
+//     ['grade', 'o.grade'],
+//     ['colour', 'o.colour'],
+//     ['state', 'o.state'],
+//     ['city', 'o.city'],
+//   ] as const) {
+//     const v = String(req.query[key] ?? '').trim();
+//     if (v) {
+//       where.push(`${col} = ?`);
+//       params.push(v);
+//     }
+//   }
+
+//   try {
+//     const [rows] = await db.query<RowDataPacket[]>(
+//       `SELECT o.id, o.user_id, o.offer_type, o.polymer, o.product_form, o.grade, o.colour,
+//               o.quantity, o.unit, o.price_per_kg, o.negotiable, o.city, o.state,
+//               o.created_at, o.valid_until,
+//               u.firm_name, u.verification_status,
+//               (u.plan_expires_at > NOW()) AS poster_is_subscriber
+//        FROM offers o
+//        JOIN users u ON u.id = o.user_id
+//        WHERE ${where.join(' AND ')}
+//        ORDER BY o.created_at DESC
+//        LIMIT 100`,
+//       params
+//     );
+
+//     const offers = rows.map((r) => {
+//       const posterIsSubscriber = !!r.poster_is_subscriber;
+//       const canSee = isSubscriber && posterIsSubscriber;
+//       return {
+//         id: r.id,
+//         offerType: r.offer_type,
+//         polymer: r.polymer,
+//         productForm: r.product_form,
+//         grade: r.grade,
+//         colour: r.colour,
+//         quantity: Number(r.quantity),
+//         unit: r.unit,
+//         pricePerKg: r.price_per_kg === null ? null : Number(r.price_per_kg),
+//         negotiable: !!r.negotiable,
+//         city: r.city,
+//         state: r.state,
+//         postedAt: r.created_at,
+//         validUntil: r.valid_until,
+//         isMine: r.user_id === userId,
+//         posterIsSubscriber,
+//         poster: canSee
+//           ? { firmName: r.firm_name, verified: r.verification_status === 'approved' }
+//           : null,
+//       };
+//     });
+
+//     res.json({ offers, isSubscriber });
+//   } catch (err) {
+//     console.error('List offers failed:', err);
+//     res.status(500).json({ error: 'Could not load offers.' });
+//   }
+// });
+
+// Offers list (SRD 6.1 and 6.2). What is shown depends on the plan's checkboxes.
 app.get('/api/offers', requireUser, async (req: Request, res: Response) => {
-  const isSubscriber = res.locals.isSubscriber as boolean;
+  const plan = res.locals.plan as PlanInfo;
   const userId = res.locals.userId as number;
+
+  if (plan.features.see_offers !== true) {
+    res.status(403).json({ error: 'Your plan does not include viewing offers. Upgrade your plan.' });
+    return;
+  }
 
   const where: string[] = [
     "o.status = 'active'",
@@ -860,33 +1066,39 @@ app.get('/api/offers', requireUser, async (req: Request, res: Response) => {
       params
     );
 
-    const offers = rows.map((r) => {
-      const posterIsSubscriber = !!r.poster_is_subscriber;
-      const canSee = isSubscriber && posterIsSubscriber;
-      return {
-        id: r.id,
-        offerType: r.offer_type,
-        polymer: r.polymer,
-        productForm: r.product_form,
-        grade: r.grade,
-        colour: r.colour,
-        quantity: Number(r.quantity),
-        unit: r.unit,
-        pricePerKg: r.price_per_kg === null ? null : Number(r.price_per_kg),
-        negotiable: !!r.negotiable,
-        city: r.city,
-        state: r.state,
-        postedAt: r.created_at,
-        validUntil: r.valid_until,
-        isMine: r.user_id === userId,
-        posterIsSubscriber,
-        poster: canSee
-          ? { firmName: r.firm_name, verified: r.verification_status === 'approved' }
-          : null,
-      };
-    });
+    const canPrice = plan.features.see_price === true;
+    const canName = plan.features.see_poster_name === true;
+    const canBadge = plan.features.see_verified_badge === true;
 
-    res.json({ offers, isSubscriber });
+    const offers = rows.map((r) => ({
+      id: r.id,
+      offerType: r.offer_type,
+      polymer: r.polymer,
+      productForm: r.product_form,
+      grade: r.grade,
+      colour: r.colour,
+      quantity: Number(r.quantity),
+      unit: r.unit,
+      pricePerKg: canPrice && r.price_per_kg !== null ? Number(r.price_per_kg) : null,
+      priceHidden: !canPrice && !r.negotiable,
+      negotiable: !!r.negotiable,
+      city: r.city,
+      state: r.state,
+      postedAt: r.created_at,
+      validUntil: r.valid_until,
+      isMine: r.user_id === userId,
+      posterIsSubscriber: !!r.poster_is_subscriber,
+      poster: canName
+        ? { firmName: r.firm_name, verified: canBadge && r.verification_status === 'approved' }
+        : null,
+    }));
+
+    res.json({
+      offers,
+      isSubscriber: res.locals.isSubscriber,
+      planName: plan.name,
+      features: plan.features,
+    });
   } catch (err) {
     console.error('List offers failed:', err);
     res.status(500).json({ error: 'Could not load offers.' });
@@ -898,6 +1110,11 @@ app.post('/api/offers', requireUser, async (req: Request, res: Response) => {
   const b = req.body ?? {};
   const isSubscriber = res.locals.isSubscriber as boolean;
   const userId = res.locals.userId as number;
+  const plan = res.locals.plan as PlanInfo;
+if (plan.features.post_offers !== true) {
+  res.status(403).json({ error: 'Your plan does not allow posting offers. Upgrade your plan.' });
+  return;
+}
 
   const offerType = String(b.offerType ?? '');
   const polymer = String(b.polymer ?? '');
@@ -938,10 +1155,10 @@ app.post('/api/offers', requireUser, async (req: Request, res: Response) => {
   if (hasContactInfo(paymentTerms) || hasContactInfo(qualityNotes)) {
     return fail('Do not type phone numbers or email addresses in the notes.');
   }
-  if (!OFFER_OPTIONS.validDays.includes(validDays)) return fail('Choose how long the offer is valid.');
+ if (!plan.validityOptions.includes(validDays)) return fail('Choose how long the offer is valid.');
 
   try {
-    const limit = isSubscriber ? SUBSCRIBER_OFFER_LIMIT : FREE_OFFER_LIMIT;
+   const limit = plan.activeOfferLimit; 
     const [counts] = await db.query<RowDataPacket[]>(
       `SELECT COUNT(*) AS n FROM offers
        WHERE user_id = ? AND status IN ('active', 'under_review') AND valid_until > NOW()`,
@@ -980,7 +1197,52 @@ app.post('/api/offers', requireUser, async (req: Request, res: Response) => {
 });
 
 // My posts (SRD 8)
+// app.get('/api/my-offers', requireUser, async (_req: Request, res: Response) => {
+//   try {
+//     const [rows] = await db.query<RowDataPacket[]>(
+//       `SELECT id, offer_type, polymer, product_form, grade, colour, quantity, unit,
+//               price_per_kg, negotiable, city, state, created_at, valid_until, views, contact_taps,
+//               CASE WHEN status = 'active' AND valid_until <= NOW() THEN 'expired' ELSE status END AS display_status
+//        FROM offers
+//        WHERE user_id = ?
+//        ORDER BY created_at DESC
+//        LIMIT 100`,
+//       [res.locals.userId]
+//     );
+
+//     res.json({
+//       isSubscriber: res.locals.isSubscriber,
+//       offers: rows.map((r) => ({
+//         id: r.id,
+//         offerType: r.offer_type,
+//         polymer: r.polymer,
+//         productForm: r.product_form,
+//         grade: r.grade,
+//         colour: r.colour,
+//         quantity: Number(r.quantity),
+//         unit: r.unit,
+//         pricePerKg: r.price_per_kg === null ? null : Number(r.price_per_kg),
+//         negotiable: !!r.negotiable,
+//         city: r.city,
+//         state: r.state,
+//         postedAt: r.created_at,
+//         validUntil: r.valid_until,
+//         status: r.display_status,
+//         views: r.views,
+//         contactTaps: r.contact_taps,
+//       })),
+//     });
+//   } catch (err) {
+//     console.error('My offers failed:', err);
+//     res.status(500).json({ error: 'Could not load your offers.' });
+//   }
+// });
+
+// My posts (SRD 8)
 app.get('/api/my-offers', requireUser, async (_req: Request, res: Response) => {
+  const plan = res.locals.plan as PlanInfo;
+  const canPrice = plan.features.see_price === true;
+
   try {
     const [rows] = await db.query<RowDataPacket[]>(
       `SELECT id, offer_type, polymer, product_form, grade, colour, quantity, unit,
@@ -995,6 +1257,8 @@ app.get('/api/my-offers', requireUser, async (_req: Request, res: Response) => {
 
     res.json({
       isSubscriber: res.locals.isSubscriber,
+      planName: plan.name,
+      features: plan.features,
       offers: rows.map((r) => ({
         id: r.id,
         offerType: r.offer_type,
@@ -1004,7 +1268,8 @@ app.get('/api/my-offers', requireUser, async (_req: Request, res: Response) => {
         colour: r.colour,
         quantity: Number(r.quantity),
         unit: r.unit,
-        pricePerKg: r.price_per_kg === null ? null : Number(r.price_per_kg),
+        pricePerKg: canPrice && r.price_per_kg !== null ? Number(r.price_per_kg) : null,
+        priceHidden: !canPrice && !r.negotiable,
         negotiable: !!r.negotiable,
         city: r.city,
         state: r.state,
@@ -1022,8 +1287,78 @@ app.get('/api/my-offers', requireUser, async (_req: Request, res: Response) => {
 });
 
 // Offer details (SRD 6.3). Contact details only for subscribers viewing a subscriber's offer.
+// app.get('/api/offers/:id', requireUser, async (req: Request, res: Response) => {
+//   const isSubscriber = res.locals.isSubscriber as boolean;
+//   const userId = res.locals.userId as number;
+
+//   try {
+//     const [rows] = await db.query<RowDataPacket[]>(
+//       `SELECT o.*, u.firm_name, u.mobile, u.city AS poster_city, u.verification_status,
+//               u.created_at AS member_since,
+//               (u.plan_expires_at > NOW()) AS poster_is_subscriber
+//        FROM offers o
+//        JOIN users u ON u.id = o.user_id
+//        WHERE o.id = ?
+//        LIMIT 1`,
+//       [req.params.id]
+//     );
+//     const r = rows[0];
+//     const mine = r && r.user_id === userId;
+
+//     if (!r || (!mine && (r.status !== 'active' || new Date(r.valid_until).getTime() <= Date.now()))) {
+//       res.status(404).json({ error: 'Offer not found.' });
+//       return;
+//     }
+
+//     if (!mine) {
+//       await db.query('UPDATE offers SET views = views + 1 WHERE id = ?', [r.id]);
+//     }
+
+//     const posterIsSubscriber = !!r.poster_is_subscriber;
+//     const canSee = isSubscriber && posterIsSubscriber && !mine;
+
+//     res.json({
+//       offer: {
+//         id: r.id,
+//         offerType: r.offer_type,
+//         polymer: r.polymer,
+//         productForm: r.product_form,
+//         grade: r.grade,
+//         colour: r.colour,
+//         state: r.state,
+//         city: r.city,
+//         quantity: Number(r.quantity),
+//         unit: r.unit,
+//         pricePerKg: r.price_per_kg === null ? null : Number(r.price_per_kg),
+//         negotiable: !!r.negotiable,
+//         deliveryTerms: r.delivery_terms,
+//         paymentTerms: r.payment_terms,
+//         qualityNotes: r.quality_notes,
+//         postedAt: r.created_at,
+//         validUntil: r.valid_until,
+//         isMine: !!mine,
+//         isSubscriber,
+//         posterIsSubscriber,
+//         poster: canSee
+//           ? {
+//               firmName: r.firm_name,
+//               city: r.poster_city,
+//               verified: r.verification_status === 'approved',
+//               memberSince: r.member_since,
+//               mobile: r.mobile,
+//             }
+//           : null,
+//       },
+//     });
+//   } catch (err) {
+//     console.error('Offer details failed:', err);
+//     res.status(500).json({ error: 'Could not load the offer.' });
+//   }
+// });
+
+// Offer details (SRD 6.3). What is shown depends on the plan's checkboxes.
 app.get('/api/offers/:id', requireUser, async (req: Request, res: Response) => {
-  const isSubscriber = res.locals.isSubscriber as boolean;
+  const plan = res.locals.plan as PlanInfo;
   const userId = res.locals.userId as number;
 
   try {
@@ -1044,13 +1379,20 @@ app.get('/api/offers/:id', requireUser, async (req: Request, res: Response) => {
       res.status(404).json({ error: 'Offer not found.' });
       return;
     }
+    if (!mine && plan.features.see_offers !== true) {
+      res.status(403).json({ error: 'Your plan does not include viewing offers. Upgrade your plan.' });
+      return;
+    }
 
     if (!mine) {
       await db.query('UPDATE offers SET views = views + 1 WHERE id = ?', [r.id]);
     }
 
-    const posterIsSubscriber = !!r.poster_is_subscriber;
-    const canSee = isSubscriber && posterIsSubscriber && !mine;
+    const canPrice = plan.features.see_price === true;
+    const canName = plan.features.see_poster_name === true;
+    const canPhone = plan.features.see_poster_phone === true;
+    const canBadge = plan.features.see_verified_badge === true;
+    const showPoster = !mine && (canName || canPhone);
 
     res.json({
       offer: {
@@ -1064,7 +1406,8 @@ app.get('/api/offers/:id', requireUser, async (req: Request, res: Response) => {
         city: r.city,
         quantity: Number(r.quantity),
         unit: r.unit,
-        pricePerKg: r.price_per_kg === null ? null : Number(r.price_per_kg),
+        pricePerKg: canPrice && r.price_per_kg !== null ? Number(r.price_per_kg) : null,
+        priceHidden: !canPrice && !r.negotiable,
         negotiable: !!r.negotiable,
         deliveryTerms: r.delivery_terms,
         paymentTerms: r.payment_terms,
@@ -1072,15 +1415,18 @@ app.get('/api/offers/:id', requireUser, async (req: Request, res: Response) => {
         postedAt: r.created_at,
         validUntil: r.valid_until,
         isMine: !!mine,
-        isSubscriber,
-        posterIsSubscriber,
-        poster: canSee
+        isSubscriber: res.locals.isSubscriber,
+        posterIsSubscriber: !!r.poster_is_subscriber,
+        canCall: !mine && canPhone && plan.features.call_button === true,
+        canWhatsapp: !mine && canPhone && plan.features.whatsapp_button === true,
+        planName: plan.name,
+        poster: showPoster
           ? {
-              firmName: r.firm_name,
-              city: r.poster_city,
-              verified: r.verification_status === 'approved',
-              memberSince: r.member_since,
-              mobile: r.mobile,
+              firmName: canName ? r.firm_name : null,
+              city: canName ? r.poster_city : null,
+              verified: canBadge && r.verification_status === 'approved',
+              memberSince: canName ? r.member_since : null,
+              mobile: canPhone ? r.mobile : null,
             }
           : null,
       },
@@ -1111,17 +1457,85 @@ app.post('/api/offers/:id/remove', requireUser, async (req: Request, res: Respon
 });
 
 // Contact an offer's poster: records the tap and returns the number (SRD 6.3). Subscribers only.
+// app.post('/api/offers/:id/contact', requireUser, async (req: Request, res: Response) => {
+//   if (!res.locals.isSubscriber) {
+//     res.status(403).json({ error: 'Subscribe to contact.' });
+//     return;
+//   }
+//   const channel = req.body?.channel === 'whatsapp' ? 'whatsapp' : 'call';
+
+//   try {
+//     const [rows] = await db.query<RowDataPacket[]>(
+//       `SELECT o.id, o.user_id, o.offer_type, o.polymer, o.quantity, o.unit,
+//               u.full_name, u.mobile, (u.plan_expires_at > NOW()) AS poster_is_subscriber
+//        FROM offers o
+//        JOIN users u ON u.id = o.user_id
+//        WHERE o.id = ? AND o.status = 'active' AND o.valid_until > NOW()
+//          AND u.account_status = 'active'
+//        LIMIT 1`,
+//       [req.params.id]
+//     );
+//     const r = rows[0];
+//     if (!r) {
+//       res.status(404).json({ error: 'Offer not found.' });
+//       return;
+//     }
+//     if (r.user_id === res.locals.userId) {
+//       res.status(400).json({ error: 'You cannot contact your own offer.' });
+//       return;
+//     }
+//     if (!r.poster_is_subscriber) {
+//       res.status(403).json({ error: 'Contact not available. Poster is a free member.' });
+//       return;
+//     }
+
+//     await db.query('INSERT INTO offer_contacts (user_id, offer_id, channel) VALUES (?, ?, ?)', [
+//       res.locals.userId,
+//       r.id,
+//       channel,
+//     ]);
+//     await db.query('UPDATE offers SET contact_taps = contact_taps + 1 WHERE id = ?', [r.id]);
+
+//     res.json({
+//       mobile: r.mobile,
+//       name: r.full_name,
+//       offerType: r.offer_type,
+//       polymer: r.polymer,
+//       quantity: Number(r.quantity),
+//       unit: r.unit,
+//     });
+//   } catch (err) {
+//     console.error('Contact failed:', err);
+//     res.status(500).json({ error: 'Could not open the contact.' });
+//   }
+// });
+
+// Contact an offer's poster: records the tap and returns the number (SRD 6.3).
+// Needs the Call or WhatsApp checkbox, the phone checkbox, and contacts left this month.
 app.post('/api/offers/:id/contact', requireUser, async (req: Request, res: Response) => {
-  if (!res.locals.isSubscriber) {
-    res.status(403).json({ error: 'Subscribe to contact.' });
+  const plan = res.locals.plan as PlanInfo;
+  const channel = req.body?.channel === 'whatsapp' ? 'whatsapp' : 'call';
+  const buttonKey = channel === 'whatsapp' ? 'whatsapp_button' : 'call_button';
+
+  if (plan.features[buttonKey] !== true || plan.features.see_poster_phone !== true) {
+    res.status(403).json({ error: 'Upgrade your plan to contact.' });
     return;
   }
-  const channel = req.body?.channel === 'whatsapp' ? 'whatsapp' : 'call';
 
   try {
+    const [used] = await db.query<RowDataPacket[]>(
+      `SELECT COUNT(*) AS n FROM offer_contacts
+       WHERE user_id = ? AND created_at >= DATE_FORMAT(NOW(), '%Y-%m-01')`,
+      [res.locals.userId]
+    );
+    if (Number(used[0].n) >= plan.contactsPerMonth) {
+      res.status(403).json({ error: 'Monthly contact limit reached. Upgrade your plan to contact.' });
+      return;
+    }
+
     const [rows] = await db.query<RowDataPacket[]>(
       `SELECT o.id, o.user_id, o.offer_type, o.polymer, o.quantity, o.unit,
-              u.full_name, u.mobile, (u.plan_expires_at > NOW()) AS poster_is_subscriber
+              u.full_name, u.mobile
        FROM offers o
        JOIN users u ON u.id = o.user_id
        WHERE o.id = ? AND o.status = 'active' AND o.valid_until > NOW()
@@ -1136,10 +1550,6 @@ app.post('/api/offers/:id/contact', requireUser, async (req: Request, res: Respo
     }
     if (r.user_id === res.locals.userId) {
       res.status(400).json({ error: 'You cannot contact your own offer.' });
-      return;
-    }
-    if (!r.poster_is_subscriber) {
-      res.status(403).json({ error: 'Contact not available. Poster is a free member.' });
       return;
     }
 
@@ -1165,21 +1575,57 @@ app.post('/api/offers/:id/contact', requireUser, async (req: Request, res: Respo
 });
 
 // Renew my expired offer (SRD 8.3)
+// app.post('/api/offers/:id/renew', requireUser, async (req: Request, res: Response) => {
+//   const validDays = Number(req.body?.validDays);
+//   if (!OFFER_OPTIONS.validDays.includes(validDays)) {
+//     res.status(400).json({ error: 'Choose how long the offer is valid.' });
+//     return;
+//   }
+
+//   try {
+//     const limit = res.locals.isSubscriber ? SUBSCRIBER_OFFER_LIMIT : FREE_OFFER_LIMIT;
+//     const [counts] = await db.query<RowDataPacket[]>(
+//       `SELECT COUNT(*) AS n FROM offers
+//        WHERE user_id = ? AND status IN ('active', 'under_review') AND valid_until > NOW()`,
+//       [res.locals.userId]
+//     );
+//     if (Number(counts[0].n) >= limit) {
+//       res.status(403).json({ error: 'Offer limit reached. Upgrade your plan.' });
+//       return;
+//     }
+
+//     const [result] = await db.query<ResultSetHeader>(
+//       `UPDATE offers SET valid_until = DATE_ADD(NOW(), INTERVAL ? DAY)
+//        WHERE id = ? AND user_id = ? AND status = 'active' AND valid_until <= NOW()`,
+//       [validDays, req.params.id, res.locals.userId]
+//     );
+//     if (result.affectedRows === 0) {
+//       res.status(404).json({ error: 'Only your expired offers can be renewed.' });
+//       return;
+//     }
+//     res.json({ message: 'Offer renewed.' });
+//   } catch (err) {
+//     console.error('Renew failed:', err);
+//     res.status(500).json({ error: 'Could not renew the offer.' });
+//   }
+// });
+
+// Renew my expired offer (SRD 8.3)
 app.post('/api/offers/:id/renew', requireUser, async (req: Request, res: Response) => {
+  const plan = res.locals.plan as PlanInfo;
   const validDays = Number(req.body?.validDays);
-  if (!OFFER_OPTIONS.validDays.includes(validDays)) {
+  if (!plan.validityOptions.includes(validDays)) {
     res.status(400).json({ error: 'Choose how long the offer is valid.' });
     return;
   }
 
   try {
-    const limit = res.locals.isSubscriber ? SUBSCRIBER_OFFER_LIMIT : FREE_OFFER_LIMIT;
     const [counts] = await db.query<RowDataPacket[]>(
       `SELECT COUNT(*) AS n FROM offers
        WHERE user_id = ? AND status IN ('active', 'under_review') AND valid_until > NOW()`,
       [res.locals.userId]
     );
-    if (Number(counts[0].n) >= limit) {
+    if (Number(counts[0].n) >= plan.activeOfferLimit) {
       res.status(403).json({ error: 'Offer limit reached. Upgrade your plan.' });
       return;
     }
@@ -1201,7 +1647,38 @@ app.post('/api/offers/:id/renew', requireUser, async (req: Request, res: Respons
 });
 
 // Latest user profile with the real plan (the app will use this to refresh)
+// app.get('/api/me', requireUser, async (_req: Request, res: Response) => {
+//   try {
+//     const [rows] = await db.query<RowDataPacket[]>(
+//       `SELECT id, full_name, firm_name, business_type, mobile, city, state,
+//               verification_status, plan_expires_at
+//        FROM users WHERE id = ? LIMIT 1`,
+//       [res.locals.userId]
+//     );
+//     const u = rows[0];
+//     res.json({
+//       user: {
+//         id: `USR-${u.id}`,
+//         fullName: u.full_name,
+//         firmName: u.firm_name,
+//         role: u.business_type === 'Trader or Supplier' ? 'Trader / Supplier' : u.business_type,
+//         mobile: u.mobile,
+//         city: u.city,
+//         state: u.state,
+//         ...planOf(u.plan_expires_at),
+//         verified: u.verification_status === 'approved',
+//         status: 'ACTIVE',
+//       },
+//     });
+//   } catch (err) {
+//     console.error('Load profile failed:', err);
+//     res.status(500).json({ error: 'Could not load your profile.' });
+//   }
+// });
+
+// Latest user profile with the real plan (the app will use this to refresh)
 app.get('/api/me', requireUser, async (_req: Request, res: Response) => {
+  const plan = res.locals.plan as PlanInfo;
   try {
     const [rows] = await db.query<RowDataPacket[]>(
       `SELECT id, full_name, firm_name, business_type, mobile, city, state,
@@ -1219,7 +1696,10 @@ app.get('/api/me', requireUser, async (_req: Request, res: Response) => {
         mobile: u.mobile,
         city: u.city,
         state: u.state,
-        ...planOf(u.plan_expires_at),
+        plan: plan.isFree ? 'FREE' : 'PRO',
+        proExpiresAt: plan.isFree ? null : new Date(u.plan_expires_at).toISOString().slice(0, 10),
+        planName: plan.name,
+        features: plan.features,
         verified: u.verification_status === 'approved',
         status: 'ACTIVE',
       },
@@ -1227,6 +1707,311 @@ app.get('/api/me', requireUser, async (_req: Request, res: Response) => {
   } catch (err) {
     console.error('Load profile failed:', err);
     res.status(500).json({ error: 'Could not load your profile.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Plans & Fake Razorpay Request (user side)
+// ---------------------------------------------------------------------------
+
+// List active plans + user's latest plan request
+app.get('/api/plans', requireUser, async (_req: Request, res: Response) => {
+  const userId = res.locals.userId as number;
+  const currentPlan = res.locals.plan as PlanInfo;
+
+  try {
+    const [plans] = await db.query<RowDataPacket[]>(
+      `SELECT id, name, description, price, duration_days, active_offer_limit,
+              photos_per_offer, offer_validity_options, contacts_per_month,
+              is_free, is_active, sort_order
+       FROM plans
+       WHERE is_active = 1
+       ORDER BY sort_order, id`
+    );
+
+    const [ticks] = await db.query<RowDataPacket[]>(
+      'SELECT plan_id, feature_key, enabled FROM plan_features WHERE enabled = 1'
+    );
+
+    const enabledByPlan: Record<number, string[]> = {};
+    const featureMapByPlan: Record<number, Record<string, boolean>> = {};
+    for (const t of ticks) {
+      (enabledByPlan[t.plan_id] ??= []).push(t.feature_key);
+      (featureMapByPlan[t.plan_id] ??= {})[t.feature_key] = true;
+    }
+
+    const [latestReq] = await db.query<RowDataPacket[]>(
+      `SELECT pr.id, pr.plan_id, pr.amount, pr.duration_days, pr.payment_method,
+              pr.payment_ref, pr.status, pr.review_note, pr.review_expires_at,
+              pr.created_at, pr.reviewed_at, p.name AS plan_name
+       FROM plan_requests pr
+       JOIN plans p ON p.id = pr.plan_id
+       WHERE pr.user_id = ?
+       ORDER BY pr.id DESC
+       LIMIT 1`,
+      [userId]
+    );
+
+    res.json({
+      currentPlanName: currentPlan.name,
+      currentIsFree: currentPlan.isFree,
+      latestRequest: latestReq[0] ?? null,
+      plans: plans.map((p) => ({
+        id: p.id,
+        name: p.name,
+        description: p.description,
+        price: Number(p.price),
+        durationDays: p.duration_days,
+        activeOfferLimit: p.active_offer_limit,
+        photosPerOffer: p.photos_per_offer,
+        offerValidityOptions: p.offer_validity_options,
+        contactsPerMonth: p.contacts_per_month,
+        isFree: !!p.is_free,
+        enabledFeatures: enabledByPlan[p.id] ?? [],
+        features: Object.fromEntries(FEATURE_KEYS.map((k) => [k, !!featureMapByPlan[p.id]?.[k]])),
+      })),
+    });
+  } catch (err) {
+    console.error('List user plans failed:', err);
+    res.status(500).json({ error: 'Could not load plans.' });
+  }
+});
+
+// Submit a plan request via fake Razorpay (stays pending up to 1 day for admin approval)
+app.post('/api/plan-requests', requireUser, async (req: Request, res: Response) => {
+  const userId = res.locals.userId as number;
+  const planId = Number(req.body?.planId);
+  const rawRef = String(req.body?.paymentRef ?? '').trim();
+  const paymentMethod =
+    String(req.body?.paymentMethod ?? '').trim() || 'FAKE_RAZORPAY_TEST';
+
+  if (!Number.isInteger(planId) || planId <= 0) {
+    res.status(400).json({ error: 'Choose a valid plan.' });
+    return;
+  }
+
+  try {
+    const [pending] = await db.query<RowDataPacket[]>(
+      "SELECT id FROM plan_requests WHERE user_id = ? AND status = 'pending' LIMIT 1",
+      [userId]
+    );
+    if (pending.length > 0) {
+      res.status(409).json({
+        error: 'You already have a plan request pending admin approval (within 1 day).',
+      });
+      return;
+    }
+
+    const [planRows] = await db.query<RowDataPacket[]>(
+      `SELECT id, name, price, duration_days, is_free, is_active
+       FROM plans
+       WHERE id = ? AND is_active = 1
+       LIMIT 1`,
+      [planId]
+    );
+    const targetPlan = planRows[0];
+    if (!targetPlan) {
+      res.status(404).json({ error: 'Selected plan is not available.' });
+      return;
+    }
+    if (targetPlan.is_free) {
+      res.status(400).json({ error: 'You are already on the Free plan by default.' });
+      return;
+    }
+
+    const paymentRef =
+      rawRef && /^[A-Za-z0-9_-]{4,60}$/.test(rawRef)
+        ? rawRef
+        : `pay_fake_${Date.now()}_${crypto.randomInt(1000, 9999)}`;
+
+    const [ins] = await db.query<ResultSetHeader>(
+      `INSERT INTO plan_requests
+         (user_id, plan_id, amount, duration_days, payment_method, payment_ref,
+          status, review_expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'pending', DATE_ADD(NOW(), INTERVAL 1 DAY))`,
+      [
+        userId,
+        targetPlan.id,
+        Number(targetPlan.price),
+        Number(targetPlan.duration_days),
+        paymentMethod,
+        paymentRef,
+      ]
+    );
+
+    res.status(201).json({
+      message:
+        'Fake payment recorded. Your plan request is pending admin approval (up to 1 day) before activation.',
+      request: {
+        id: ins.insertId,
+        planId: targetPlan.id,
+        planName: targetPlan.name,
+        amount: Number(targetPlan.price),
+        durationDays: Number(targetPlan.duration_days),
+        paymentMethod,
+        paymentRef,
+        status: 'pending',
+      },
+    });
+  } catch (err) {
+    console.error('Create plan request failed:', err);
+    res.status(500).json({ error: 'Could not submit your plan request.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Ads (user side)
+// ---------------------------------------------------------------------------
+const AD_THEMES = ['green', 'blue', 'orange', 'dark', 'purple'];
+const AD_UNITS: Record<string, { sql: string; max: number }> = {
+  hour: { sql: 'HOUR', max: 168 },
+  day: { sql: 'DAY', max: 90 },
+  week: { sql: 'WEEK', max: 52 },
+};
+const MAX_PENDING_ADS = 3;
+
+// Checks the ad form fields (used by users and by the admin)
+function checkAdInput(b: any) {
+  const product = String(b.product ?? '').trim();
+  const adType = String(b.adType ?? '');
+  const quantity = String(b.quantity ?? '').trim();
+  const unit = String(b.unit ?? '');
+  const negotiable = b.negotiable === true;
+  const price = String(b.price ?? '').trim();
+  const company = String(b.company ?? '').trim();
+  const city = String(b.city ?? '').trim();
+  const message = String(b.message ?? '').trim();
+  const contact = String(b.contact ?? '').trim();
+
+  if (product.length < 3 || product.length > 60) return { error: 'Product must be 3 to 60 characters.' } as const;
+  if (adType !== 'sell' && adType !== 'buy') return { error: 'Choose Sell or Buy.' } as const;
+  if (!/^\d+(\.\d{1,2})?$/.test(quantity) || Number(quantity) <= 0) {
+    return { error: 'Quantity must be more than 0, with up to 2 decimals.' } as const;
+  }
+  if (!OFFER_OPTIONS.units.includes(unit)) return { error: 'Choose kg or tonne.' } as const;
+  if (!negotiable && (!/^\d+(\.\d{1,2})?$/.test(price) || Number(price) <= 0)) {
+    return { error: 'Price must be more than 0, or tick Negotiable.' } as const;
+  }
+  if (company.length < 2 || company.length > 60) return { error: 'Company name must be 2 to 60 characters.' } as const;
+  if (city.length > 40) return { error: 'City: up to 40 characters.' } as const;
+  if (message.length > 150) return { error: 'Message: up to 150 characters.' } as const;
+  if (hasContactInfo(message)) return { error: 'Do not type phone numbers or emails in the message.' } as const;
+  if (!/^\d{10}$/.test(contact)) return { error: 'Contact number must be exactly 10 digits.' } as const;
+
+  return {
+    data: {
+      product, adType, quantity: Number(quantity), unit, negotiable,
+      price: negotiable ? null : Number(price),
+      company, city: city || null, message: message || null, contact,
+    },
+  } as const;
+}
+
+// Checks duration + theme chosen by the admin
+function checkAdRun(b: any) {
+  const unitKey = String(b.durationUnit ?? '');
+  const value = Number(b.durationValue);
+  const theme = String(b.theme ?? 'green');
+  const u = AD_UNITS[unitKey];
+  if (!u) return { error: 'Choose hours, days or weeks.' } as const;
+  if (!Number.isInteger(value) || value < 1 || value > u.max) {
+    return { error: `Duration must be 1 to ${u.max} ${unitKey}s.` } as const;
+  }
+  if (!AD_THEMES.includes(theme)) return { error: 'Choose a valid colour theme.' } as const;
+  return { data: { value, sqlUnit: u.sql, theme } } as const;
+}
+
+// User submits an ad (needs the "Run an ad" checkbox). It waits for admin approval.
+app.post('/api/ads', requireUser, async (req: Request, res: Response) => {
+  const plan = res.locals.plan as PlanInfo;
+  const userId = res.locals.userId as number;
+
+  if (plan.features.run_ad !== true) {
+    res.status(403).json({ error: 'Your plan does not include running ads. Upgrade your plan.' });
+    return;
+  }
+  const checked = checkAdInput(req.body ?? {});
+  if ('error' in checked) {
+    res.status(400).json({ error: checked.error });
+    return;
+  }
+  const d = checked.data;
+
+  try {
+    const [pending] = await db.query<RowDataPacket[]>(
+      "SELECT COUNT(*) AS n FROM ads WHERE user_id = ? AND status = 'pending'",
+      [userId]
+    );
+    if (Number(pending[0].n) >= MAX_PENDING_ADS) {
+      res.status(403).json({ error: `You already have ${MAX_PENDING_ADS} ads waiting for approval.` });
+      return;
+    }
+
+    const [ins] = await db.query<ResultSetHeader>(
+      `INSERT INTO ads
+         (user_id, product, ad_type, quantity, unit, price, negotiable, company, city, message, contact)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [userId, d.product, d.adType, d.quantity, d.unit, d.price, d.negotiable ? 1 : 0,
+       d.company, d.city, d.message, d.contact]
+    );
+    res.status(201).json({ message: 'Ad submitted. It will go live after admin approval.', id: ins.insertId });
+  } catch (err) {
+    console.error('Submit ad failed:', err);
+    res.status(500).json({ error: 'Could not submit the ad.' });
+  }
+});
+
+// My ads (deleted ads are hidden from the user)
+app.get('/api/ads/mine', requireUser, async (_req: Request, res: Response) => {
+  try {
+    const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT id, product, ad_type, quantity, unit, price, negotiable, company, city, message,
+              contact, theme, status, reject_reason, starts_at, ends_at, created_at,
+              CASE WHEN status = 'live' AND ends_at <= NOW() THEN 'ended' ELSE status END AS display_status
+       FROM ads
+       WHERE user_id = ? AND status <> 'deleted'
+       ORDER BY created_at DESC
+       LIMIT 50`,
+      [res.locals.userId]
+    );
+    res.json({
+      canRunAd: (res.locals.plan as PlanInfo).features.run_ad === true,
+      ads: rows.map((r) => ({
+        id: r.id, product: r.product, adType: r.ad_type, quantity: Number(r.quantity), unit: r.unit,
+        price: r.price === null ? null : Number(r.price), negotiable: !!r.negotiable,
+        company: r.company, city: r.city, message: r.message, contact: r.contact, theme: r.theme,
+        status: r.display_status, rejectReason: r.reject_reason,
+        startsAt: r.starts_at, endsAt: r.ends_at, createdAt: r.created_at,
+      })),
+    });
+  } catch (err) {
+    console.error('My ads failed:', err);
+    res.status(500).json({ error: 'Could not load your ads.' });
+  }
+});
+
+// Live ads for the Home carousel (every logged-in user sees them)
+app.get('/api/ads/live', requireUser, async (_req: Request, res: Response) => {
+  try {
+    const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT id, product, ad_type, quantity, unit, price, negotiable, company, city,
+              message, contact, theme, is_admin_ad, ends_at
+       FROM ads
+       WHERE status = 'live' AND starts_at <= NOW() AND ends_at > NOW()
+       ORDER BY starts_at DESC
+       LIMIT 20`
+    );
+    res.json({
+      ads: rows.map((r) => ({
+        id: r.id, product: r.product, adType: r.ad_type, quantity: Number(r.quantity), unit: r.unit,
+        price: r.price === null ? null : Number(r.price), negotiable: !!r.negotiable,
+        company: r.company, city: r.city, message: r.message, contact: r.contact,
+        theme: r.theme, isAdminAd: !!r.is_admin_ad, endsAt: r.ends_at,
+      })),
+    });
+  } catch (err) {
+    console.error('Live ads failed:', err);
+    res.status(500).json({ error: 'Could not load ads.' });
   }
 });
 
@@ -1329,19 +2114,123 @@ app.post('/api/verification', requireUser, async (req: Request, res: Response) =
 // ---------------------------------------------------------------------------
 
 // Rates list (SRD 5). Free users see only the rows the admin marked "show to Free".
+// app.get('/api/rates', requireUser, async (_req: Request, res: Response) => {
+//   const isSubscriber = res.locals.isSubscriber as boolean;
+
+//   try {
+//     const [rows] = await db.query<RowDataPacket[]>(
+//       `SELECT id, polymer, product_form, grade, current_rate, previous_rate, updated_at
+//        FROM rate_items
+//        WHERE active = 1 AND current_rate IS NOT NULL ${isSubscriber ? '' : 'AND show_to_free = 1'}
+//        ORDER BY polymer, product_form, grade`
+//     );
+
+//     let lockedCount = 0;
+//     if (!isSubscriber) {
+//       const [c] = await db.query<RowDataPacket[]>(
+//         `SELECT COUNT(*) AS n FROM rate_items
+//          WHERE active = 1 AND current_rate IS NOT NULL AND show_to_free = 0`
+//       );
+//       lockedCount = Number(c[0].n);
+//     }
+
+//     const now = Date.now();
+//     res.json({
+//       isSubscriber,
+//       lockedCount,
+//       rates: rows.map((r) => {
+//         const cur = Number(r.current_rate);
+//         const prev = r.previous_rate === null ? null : Number(r.previous_rate);
+//         const diff = prev === null ? 0 : Math.round((cur - prev) * 100) / 100;
+//         return {
+//           id: r.id,
+//           polymer: r.polymer,
+//           productForm: r.product_form,
+//           grade: r.grade,
+//           rate: cur,
+//           change: diff,
+//           direction: diff > 0 ? 'up' : diff < 0 ? 'down' : 'same',
+//           updatedAt: r.updated_at,
+//           // SRD 5.6: older than 3 days
+//           isOld: now - new Date(r.updated_at).getTime() > 3 * 24 * 60 * 60 * 1000,
+//         };
+//       }),
+//     });
+//   } catch (err) {
+//     console.error('Load rates failed:', err);
+//     res.status(500).json({ error: 'Could not load rates.' });
+//   }
+// });
+
+// // 30 day rate history, subscribers only (SRD 5.5)
+// app.get('/api/rates/:id/history', requireUser, async (req: Request, res: Response) => {
+//   if (!res.locals.isSubscriber) {
+//     res.status(403).json({ error: 'Subscribe to see rate history.' });
+//     return;
+//   }
+//   try {
+//     const [rows] = await db.query<RowDataPacket[]>(
+//       `SELECT rate, published_at FROM rate_history
+//        WHERE item_id = ? AND published_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
+//        ORDER BY published_at DESC
+//        LIMIT 60`,
+//       [req.params.id]
+//     );
+//     res.json({
+//       history: rows.map((r) => ({ rate: Number(r.rate), publishedAt: r.published_at })),
+//     });
+//   } catch (err) {
+//     console.error('Rate history failed:', err);
+//     res.status(500).json({ error: 'Could not load the history.' });
+//   }
+// });
+
+// // Notifications list (SRD 10.2): unread first in the app, newest first here
+// app.get('/api/notifications', requireUser, async (_req: Request, res: Response) => {
+//   const userId = res.locals.userId as number;
+//   try {
+//     const [rows] = await db.query<RowDataPacket[]>(
+//       `SELECT n.id, n.type, n.title, n.body, n.created_at,
+//               (r.notification_id IS NOT NULL) AS is_read
+//        FROM notifications n
+//        LEFT JOIN notification_reads r ON r.notification_id = n.id AND r.user_id = ?
+//        WHERE (n.user_id IS NULL OR n.user_id = ?)
+//          AND n.created_at >= (SELECT created_at FROM users WHERE id = ?)
+//        ORDER BY n.created_at DESC
+//        LIMIT 50`,
+//       [userId, userId, userId]
+//     );
+//     res.json({
+//       notifications: rows.map((r) => ({
+//         id: r.id,
+//         type: r.type,
+//         title: r.title,
+//         body: r.body,
+//         createdAt: r.created_at,
+//         read: !!r.is_read,
+//       })),
+//     });
+//   } catch (err) {
+//     console.error('Load notifications failed:', err);
+//     res.status(500).json({ error: 'Could not load notifications.' });
+//   }
+// });
+
+// Rates list (SRD 5). Users without "see all rates" get only the rows marked "show to Free".
 app.get('/api/rates', requireUser, async (_req: Request, res: Response) => {
-  const isSubscriber = res.locals.isSubscriber as boolean;
+  const plan = res.locals.plan as PlanInfo;
+  const seeAll = plan.features.see_all_rates === true;
 
   try {
     const [rows] = await db.query<RowDataPacket[]>(
       `SELECT id, polymer, product_form, grade, current_rate, previous_rate, updated_at
        FROM rate_items
-       WHERE active = 1 AND current_rate IS NOT NULL ${isSubscriber ? '' : 'AND show_to_free = 1'}
+       WHERE active = 1 AND current_rate IS NOT NULL ${seeAll ? '' : 'AND show_to_free = 1'}
        ORDER BY polymer, product_form, grade`
     );
 
     let lockedCount = 0;
-    if (!isSubscriber) {
+    if (!seeAll) {
       const [c] = await db.query<RowDataPacket[]>(
         `SELECT COUNT(*) AS n FROM rate_items
          WHERE active = 1 AND current_rate IS NOT NULL AND show_to_free = 0`
@@ -1351,7 +2240,8 @@ app.get('/api/rates', requireUser, async (_req: Request, res: Response) => {
 
     const now = Date.now();
     res.json({
-      isSubscriber,
+      isSubscriber: res.locals.isSubscriber,
+      canSeeHistory: plan.features.rate_history === true,
       lockedCount,
       rates: rows.map((r) => {
         const cur = Number(r.current_rate);
@@ -1377,10 +2267,11 @@ app.get('/api/rates', requireUser, async (_req: Request, res: Response) => {
   }
 });
 
-// 30 day rate history, subscribers only (SRD 5.5)
+// 30 day rate history (SRD 5.5), needs the "rate history" checkbox
 app.get('/api/rates/:id/history', requireUser, async (req: Request, res: Response) => {
-  if (!res.locals.isSubscriber) {
-    res.status(403).json({ error: 'Subscribe to see rate history.' });
+  const plan = res.locals.plan as PlanInfo;
+  if (plan.features.rate_history !== true) {
+    res.status(403).json({ error: 'Upgrade your plan to see rate history.' });
     return;
   }
   try {
@@ -1554,6 +2445,694 @@ function adminAuth(req: Request, res: Response, next: NextFunction) {
 }
 
 app.use('/api/admin', adminAuth);
+
+// ---------------------------------------------------------------------------
+// Admin: plans and feature checkboxes
+// ---------------------------------------------------------------------------
+
+// Every feature the app knows about. A new feature is added here (and in the
+// backend checks), and it then gets a checkbox in every plan.
+const PLAN_FEATURES: { key: string; label: string }[] = [
+  { key: 'see_offers', label: 'See the offers list' },
+  { key: 'post_offers', label: 'Post offers' },
+  { key: 'see_price', label: 'See the price (otherwise shown as ***)' },
+  { key: 'see_poster_name', label: "See the poster's name and firm" },
+  { key: 'see_poster_phone', label: "See the poster's mobile number" },
+  { key: 'call_button', label: 'Call button' },
+  { key: 'whatsapp_button', label: 'WhatsApp button' },
+  { key: 'see_verified_badge', label: "See the poster's Verified badge" },
+  { key: 'see_all_rates', label: 'See all daily rates' },
+  { key: 'rate_history', label: '30 day rate history' },
+  { key: 'run_ad', label: 'Run an ad (banner)' },
+];
+const FEATURE_KEYS = PLAN_FEATURES.map((f) => f.key);
+
+type PlanInput = {
+  name: string;
+  description: string;
+  price: string;
+  durationDays: string;
+  activeOfferLimit: string;
+  photosPerOffer: string;
+  offerValidityOptions: string;
+  contactsPerMonth: string;
+};
+
+// Checks the plan fields. The Free plan always has price 0 and no expiry.
+function checkPlanInput(p: PlanInput, isFree: boolean) {
+  const name = p.name.trim();
+  if (name.length < 2 || name.length > 40) {
+    return { error: 'Plan name must be 2 to 40 characters.' } as const;
+  }
+  const description = p.description.trim();
+  if (description.length > 200) {
+    return { error: 'Description can be up to 200 characters.' } as const;
+  }
+
+  let price = 0;
+  let durationDays = 0;
+  if (!isFree) {
+    const priceText = p.price.trim();
+    if (!/^\d+(\.\d{1,2})?$/.test(priceText) || Number(priceText) <= 0 || Number(priceText) > 1000000) {
+      return { error: 'Price must be more than 0, with up to 2 decimals.' } as const;
+    }
+    price = Number(priceText);
+
+    const daysText = p.durationDays.trim();
+    if (!/^\d+$/.test(daysText) || Number(daysText) < 1 || Number(daysText) > 3650) {
+      return { error: 'Duration must be 1 to 3650 days.' } as const;
+    }
+    durationDays = Number(daysText);
+  }
+
+  const limits: number[] = [];
+  for (const [text, label] of [
+    [p.activeOfferLimit, 'Active offer limit'],
+    [p.photosPerOffer, 'Photos per offer'],
+    [p.contactsPerMonth, 'Contacts per month'],
+  ] as const) {
+    const t = text.trim();
+    if (!/^\d+$/.test(t) || Number(t) > 10000) {
+      return { error: `${label} must be a whole number from 0 to 10000.` } as const;
+    }
+    limits.push(Number(t));
+  }
+
+  const validity = Array.from(
+    new Set(
+      p.offerValidityOptions
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map(Number)
+    )
+  ).sort((a, b) => a - b);
+  if (
+    validity.length === 0 ||
+    validity.length > 6 ||
+    validity.some((d) => !Number.isInteger(d) || d < 1 || d > 365)
+  ) {
+    return { error: 'Offer validity: up to 6 numbers of days (1 to 365), like 7,15,30.' } as const;
+  }
+
+  return {
+    data: {
+      name,
+      description,
+      price,
+      durationDays,
+      activeOfferLimit: limits[0],
+      photosPerOffer: limits[1],
+      contactsPerMonth: limits[2],
+      offerValidityOptions: validity.join(','),
+    },
+  } as const;
+}
+
+// Admin: all plans with their ticks and how many users are on each
+app.get('/api/admin/plans', async (_req: Request, res: Response) => {
+  try {
+    const [plans] = await db.query<RowDataPacket[]>(
+      `SELECT p.id, p.name, p.description, p.price, p.duration_days, p.active_offer_limit,
+              p.photos_per_offer, p.offer_validity_options, p.contacts_per_month,
+              p.is_free, p.is_active, p.sort_order,
+              (SELECT COUNT(*) FROM users u
+               WHERE u.plan_id = p.id AND u.plan_expires_at > NOW()) AS active_users
+       FROM plans p
+       ORDER BY p.sort_order, p.id`
+    );
+    const [ticks] = await db.query<RowDataPacket[]>(
+      'SELECT plan_id, feature_key, enabled FROM plan_features'
+    );
+
+    const byPlan: Record<number, Record<string, boolean>> = {};
+    for (const t of ticks) {
+      (byPlan[t.plan_id] ??= {})[t.feature_key] = !!t.enabled;
+    }
+
+    res.json({
+      features: PLAN_FEATURES,
+      plans: plans.map((p) => ({
+        id: p.id,
+        name: p.name,
+        description: p.description,
+        price: Number(p.price),
+        durationDays: p.duration_days,
+        activeOfferLimit: p.active_offer_limit,
+        photosPerOffer: p.photos_per_offer,
+        offerValidityOptions: p.offer_validity_options,
+        contactsPerMonth: p.contacts_per_month,
+        isFree: !!p.is_free,
+        isActive: !!p.is_active,
+        sortOrder: p.sort_order,
+        activeUsers: Number(p.active_users),
+        features: Object.fromEntries(FEATURE_KEYS.map((k) => [k, !!byPlan[p.id]?.[k]])),
+      })),
+    });
+  } catch (err) {
+    console.error('Admin list plans failed:', err);
+    res.status(500).json({ message: 'Could not load plans.' });
+  }
+});
+
+// Admin: create a new paid plan
+app.post('/api/admin/plans', async (req: Request, res: Response) => {
+  const b = req.body ?? {};
+  const checked = checkPlanInput(
+    {
+      name: String(b.name ?? ''),
+      description: String(b.description ?? ''),
+      price: String(b.price ?? ''),
+      durationDays: String(b.durationDays ?? ''),
+      activeOfferLimit: String(b.activeOfferLimit ?? '0'),
+      photosPerOffer: String(b.photosPerOffer ?? '0'),
+      offerValidityOptions: String(b.offerValidityOptions ?? '7,15,30'),
+      contactsPerMonth: String(b.contactsPerMonth ?? '0'),
+    },
+    false
+  );
+  if ('error' in checked) {
+    res.status(400).json({ message: checked.error });
+    return;
+  }
+  const d = checked.data;
+  const ticks: Record<string, boolean> =
+    b.features && typeof b.features === 'object' ? b.features : {};
+
+  const conn = await db.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const [order] = await conn.query<RowDataPacket[]>(
+      'SELECT COALESCE(MAX(sort_order), 0) + 1 AS next_order FROM plans'
+    );
+    const [ins] = await conn.query<ResultSetHeader>(
+      `INSERT INTO plans
+         (name, description, price, duration_days, active_offer_limit, photos_per_offer,
+          offer_validity_options, contacts_per_month, is_free, is_active, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?)`,
+      [
+        d.name, d.description || null, d.price, d.durationDays, d.activeOfferLimit,
+        d.photosPerOffer, d.offerValidityOptions, d.contactsPerMonth, order[0].next_order,
+      ]
+    );
+
+    for (const key of FEATURE_KEYS) {
+      await conn.query(
+        'INSERT INTO plan_features (plan_id, feature_key, enabled) VALUES (?, ?, ?)',
+        [ins.insertId, key, ticks[key] === true ? 1 : 0]
+      );
+    }
+
+    await conn.commit();
+    addAuditLog(`Created plan "${d.name}"`, `Plan #${ins.insertId}`, res.locals.admin.name);
+    res.status(201).json({ message: 'Plan created.', id: ins.insertId });
+  } catch (err: any) {
+    await conn.rollback();
+    if (err?.code === 'ER_DUP_ENTRY') {
+      res.status(409).json({ message: 'A plan with this name already exists.' });
+      return;
+    }
+    console.error('Admin create plan failed:', err);
+    res.status(500).json({ message: 'Could not create the plan.' });
+  } finally {
+    conn.release();
+  }
+});
+
+// Admin: edit a plan (any field and any checkbox). Send only what changes.
+app.put('/api/admin/plans/:id', async (req: Request, res: Response) => {
+  const b = req.body ?? {};
+  const conn = await db.getConnection();
+  try {
+    const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM plans WHERE id = ? LIMIT 1', [
+      req.params.id,
+    ]);
+    const old = rows[0];
+    if (!old) {
+      res.status(404).json({ message: 'Plan not found.' });
+      return;
+    }
+
+    const checked = checkPlanInput(
+      {
+        name: String(b.name ?? old.name),
+        description: String(b.description ?? old.description ?? ''),
+        price: String(b.price ?? old.price),
+        durationDays: String(b.durationDays ?? old.duration_days),
+        activeOfferLimit: String(b.activeOfferLimit ?? old.active_offer_limit),
+        photosPerOffer: String(b.photosPerOffer ?? old.photos_per_offer),
+        offerValidityOptions: String(b.offerValidityOptions ?? old.offer_validity_options),
+        contactsPerMonth: String(b.contactsPerMonth ?? old.contacts_per_month),
+      },
+      !!old.is_free
+    );
+    if ('error' in checked) {
+      res.status(400).json({ message: checked.error });
+      return;
+    }
+    const d = checked.data;
+
+    await conn.beginTransaction();
+    await conn.query(
+      `UPDATE plans
+       SET name = ?, description = ?, price = ?, duration_days = ?, active_offer_limit = ?,
+           photos_per_offer = ?, offer_validity_options = ?, contacts_per_month = ?
+       WHERE id = ?`,
+      [
+        d.name, d.description || null, d.price, d.durationDays, d.activeOfferLimit,
+        d.photosPerOffer, d.offerValidityOptions, d.contactsPerMonth, old.id,
+      ]
+    );
+
+    // Only the checkboxes that were sent are changed
+    if (b.features && typeof b.features === 'object') {
+      for (const key of FEATURE_KEYS) {
+        if (typeof b.features[key] === 'boolean') {
+          await conn.query(
+            `INSERT INTO plan_features (plan_id, feature_key, enabled) VALUES (?, ?, ?)
+             ON DUPLICATE KEY UPDATE enabled = VALUES(enabled)`,
+            [old.id, key, b.features[key] ? 1 : 0]
+          );
+        }
+      }
+    }
+
+    await conn.commit();
+    addAuditLog(`Edited plan "${d.name}"`, `Plan #${old.id}`, res.locals.admin.name);
+    res.json({ message: 'Plan updated.' });
+  } catch (err: any) {
+    await conn.rollback();
+    if (err?.code === 'ER_DUP_ENTRY') {
+      res.status(409).json({ message: 'A plan with this name already exists.' });
+      return;
+    }
+    console.error('Admin update plan failed:', err);
+    res.status(500).json({ message: 'Could not update the plan.' });
+  } finally {
+    conn.release();
+  }
+});
+
+// Admin: remove a plan. It is hidden from new buyers, and people who already
+// bought it keep it until it expires. The Free plan cannot be removed.
+app.post('/api/admin/plans/:id/remove', async (req: Request, res: Response) => {
+  try {
+    const [rows] = await db.query<RowDataPacket[]>(
+      'SELECT id, name, is_free FROM plans WHERE id = ? LIMIT 1',
+      [req.params.id]
+    );
+    const plan = rows[0];
+    if (!plan) {
+      res.status(404).json({ message: 'Plan not found.' });
+      return;
+    }
+    if (plan.is_free) {
+      res.status(400).json({ message: 'The Free plan cannot be removed.' });
+      return;
+    }
+
+    await db.query('UPDATE plans SET is_active = 0 WHERE id = ?', [plan.id]);
+    addAuditLog(`Removed plan "${plan.name}"`, `Plan #${plan.id}`, res.locals.admin.name);
+    res.json({ message: 'Plan removed. Current users keep it until it expires.' });
+  } catch (err) {
+    console.error('Admin remove plan failed:', err);
+    res.status(500).json({ message: 'Could not remove the plan.' });
+  }
+});
+
+// Admin: bring a removed plan back
+app.post('/api/admin/plans/:id/restore', async (req: Request, res: Response) => {
+  try {
+    const [result] = await db.query<ResultSetHeader>(
+      'UPDATE plans SET is_active = 1 WHERE id = ? AND is_active = 0',
+      [req.params.id]
+    );
+    if (result.affectedRows === 0) {
+      res.status(404).json({ message: 'Removed plan not found.' });
+      return;
+    }
+    addAuditLog('Restored a plan', `Plan #${req.params.id}`, res.locals.admin.name);
+    res.json({ message: 'Plan restored.' });
+  } catch (err) {
+    console.error('Admin restore plan failed:', err);
+    res.status(500).json({ message: 'Could not restore the plan.' });
+  }
+});
+
+// Admin: list plan requests (pending first, newest first)
+app.get('/api/admin/plan-requests', async (_req: Request, res: Response) => {
+  try {
+    const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT pr.id, pr.user_id, pr.plan_id, pr.amount, pr.duration_days,
+              pr.payment_method, pr.payment_ref, pr.status, pr.review_note,
+              pr.review_expires_at, pr.created_at, pr.reviewed_at,
+              u.full_name, u.firm_name, u.mobile, u.email,
+              p.name AS plan_name, p.is_free
+       FROM plan_requests pr
+       JOIN users u ON u.id = pr.user_id
+       JOIN plans p ON p.id = pr.plan_id
+       ORDER BY pr.status = 'pending' DESC, pr.created_at DESC
+       LIMIT 200`
+    );
+    res.json({ requests: rows });
+  } catch (err) {
+    console.error('Admin list plan requests failed:', err);
+    res.status(500).json({ message: 'Could not load plan requests.' });
+  }
+});
+
+// Admin: approve a pending plan request and activate the user's plan
+app.post('/api/admin/plan-requests/:id/approve', async (req: Request, res: Response) => {
+  const conn = await db.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const [rows] = await conn.query<RowDataPacket[]>(
+      `SELECT pr.id, pr.user_id, pr.plan_id, pr.duration_days, pr.status,
+              u.firm_name, u.mobile, p.name AS plan_name
+       FROM plan_requests pr
+       JOIN users u ON u.id = pr.user_id
+       JOIN plans p ON p.id = pr.plan_id
+       WHERE pr.id = ?
+       LIMIT 1 FOR UPDATE`,
+      [req.params.id]
+    );
+    const pr = rows[0];
+    if (!pr) {
+      await conn.rollback();
+      res.status(404).json({ message: 'Plan request not found.' });
+      return;
+    }
+    if (pr.status !== 'pending') {
+      await conn.rollback();
+      res.status(400).json({ message: `This request is already ${pr.status}.` });
+      return;
+    }
+
+    const days = Number(pr.duration_days) || 30;
+    await conn.query(
+      `UPDATE users
+       SET plan_id = ?,
+           plan_expires_at = DATE_ADD(GREATEST(COALESCE(plan_expires_at, NOW()), NOW()), INTERVAL ? DAY)
+       WHERE id = ?`,
+      [pr.plan_id, days, pr.user_id]
+    );
+
+    await conn.query(
+      `UPDATE plan_requests
+       SET status = 'approved', review_note = NULL, reviewed_at = NOW()
+       WHERE id = ?`,
+      [pr.id]
+    );
+
+    await conn.query(
+      `INSERT INTO notifications (user_id, type, title, body)
+       VALUES (?, 'plan', 'Plan activated', ?)`,
+      [
+        pr.user_id,
+        `Your "${pr.plan_name}" plan for ${days} days has been approved and is now active.`,
+      ]
+    );
+
+    await conn.commit();
+    addAuditLog(
+      `Approved plan request #${pr.id} ("${pr.plan_name}", ${days} days)`,
+      `${pr.firm_name} (${pr.mobile})`,
+      res.locals.admin.name
+    );
+    res.json({ message: 'Plan approved and activated for the user.' });
+  } catch (err) {
+    await conn.rollback();
+    console.error('Approve plan request failed:', err);
+    res.status(500).json({ message: 'Could not approve the plan request.' });
+  } finally {
+    conn.release();
+  }
+});
+
+// Admin: reject a pending plan request
+app.post('/api/admin/plan-requests/:id/reject', async (req: Request, res: Response) => {
+  const reason = String(req.body?.reason ?? '').trim();
+  if (reason.length < 3 || reason.length > 255) {
+    res.status(400).json({ message: 'Enter a rejection reason of 3 to 255 characters.' });
+    return;
+  }
+
+  const conn = await db.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const [rows] = await conn.query<RowDataPacket[]>(
+      `SELECT pr.id, pr.user_id, pr.status, u.firm_name, u.mobile, p.name AS plan_name
+       FROM plan_requests pr
+       JOIN users u ON u.id = pr.user_id
+       JOIN plans p ON p.id = pr.plan_id
+       WHERE pr.id = ?
+       LIMIT 1 FOR UPDATE`,
+      [req.params.id]
+    );
+    const pr = rows[0];
+    if (!pr) {
+      await conn.rollback();
+      res.status(404).json({ message: 'Plan request not found.' });
+      return;
+    }
+    if (pr.status !== 'pending') {
+      await conn.rollback();
+      res.status(400).json({ message: `This request is already ${pr.status}.` });
+      return;
+    }
+
+    await conn.query(
+      `UPDATE plan_requests
+       SET status = 'rejected', review_note = ?, reviewed_at = NOW()
+       WHERE id = ?`,
+      [reason, pr.id]
+    );
+
+    await conn.query(
+      `INSERT INTO notifications (user_id, type, title, body)
+       VALUES (?, 'plan', 'Plan request rejected', ?)`,
+      [pr.user_id, `Your "${pr.plan_name}" plan request was rejected. Reason: ${reason}`]
+    );
+
+    await conn.commit();
+    addAuditLog(
+      `Rejected plan request #${pr.id} (${reason})`,
+      `${pr.firm_name} (${pr.mobile})`,
+      res.locals.admin.name
+    );
+    res.json({ message: 'Plan request rejected.' });
+  } catch (err) {
+    await conn.rollback();
+    console.error('Reject plan request failed:', err);
+    res.status(500).json({ message: 'Could not reject the plan request.' });
+  } finally {
+    conn.release();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Admin: ads
+// ---------------------------------------------------------------------------
+
+// Admin: list ads (pending first). ?status=pending|live|stopped|rejected|deleted|all
+app.get('/api/admin/ads', async (req: Request, res: Response) => {
+  const status = String(req.query.status ?? 'all');
+  const where: string[] = ['1 = 1'];
+  const params: any[] = [];
+  if (['pending', 'live', 'stopped', 'rejected', 'deleted'].includes(status)) {
+    where.push('a.status = ?');
+    params.push(status);
+  }
+  try {
+    const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT a.*, u.full_name, u.firm_name, u.mobile AS user_mobile,
+              CASE WHEN a.status = 'live' AND a.ends_at <= NOW() THEN 'ended' ELSE a.status END AS display_status
+       FROM ads a
+       LEFT JOIN users u ON u.id = a.user_id
+       WHERE ${where.join(' AND ')}
+       ORDER BY a.status = 'pending' DESC, a.created_at DESC
+       LIMIT 200`,
+      params
+    );
+    res.json({ ads: rows, themes: AD_THEMES });
+  } catch (err) {
+    console.error('Admin list ads failed:', err);
+    res.status(500).json({ message: 'Could not load ads.' });
+  }
+});
+
+// Admin: post my own ad (goes live at once)
+app.post('/api/admin/ads', async (req: Request, res: Response) => {
+  const checked = checkAdInput(req.body ?? {});
+  if ('error' in checked) {
+    res.status(400).json({ message: checked.error });
+    return;
+  }
+  const run = checkAdRun(req.body ?? {});
+  if ('error' in run) {
+    res.status(400).json({ message: run.error });
+    return;
+  }
+  const d = checked.data;
+  try {
+    const [ins] = await db.query<ResultSetHeader>(
+      `INSERT INTO ads
+         (user_id, is_admin_ad, product, ad_type, quantity, unit, price, negotiable, company, city,
+          message, contact, theme, status, starts_at, ends_at, reviewed_at)
+       VALUES (NULL, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'live', NOW(),
+               DATE_ADD(NOW(), INTERVAL ? ${run.data.sqlUnit}), NOW())`,
+      [d.product, d.adType, d.quantity, d.unit, d.price, d.negotiable ? 1 : 0, d.company, d.city,
+       d.message, d.contact, run.data.theme, run.data.value]
+    );
+    addAuditLog(`Posted own ad "${d.product}"`, `Ad #${ins.insertId}`, res.locals.admin.name);
+    res.status(201).json({ message: 'Ad is live.', id: ins.insertId });
+  } catch (err) {
+    console.error('Admin post ad failed:', err);
+    res.status(500).json({ message: 'Could not post the ad.' });
+  }
+});
+
+// Admin: approve a pending ad and choose how long it runs + its colour theme
+app.post('/api/admin/ads/:id/approve', async (req: Request, res: Response) => {
+  const run = checkAdRun(req.body ?? {});
+  if ('error' in run) {
+    res.status(400).json({ message: run.error });
+    return;
+  }
+  try {
+    const [rows] = await db.query<RowDataPacket[]>(
+      'SELECT id, user_id, product FROM ads WHERE id = ? LIMIT 1',
+      [req.params.id]
+    );
+    const ad = rows[0];
+    if (!ad) {
+      res.status(404).json({ message: 'Ad not found.' });
+      return;
+    }
+    const [result] = await db.query<ResultSetHeader>(
+      `UPDATE ads
+       SET status = 'live', theme = ?, starts_at = NOW(),
+           ends_at = DATE_ADD(NOW(), INTERVAL ? ${run.data.sqlUnit}), reviewed_at = NOW(), reject_reason = NULL
+       WHERE id = ? AND status = 'pending'`,
+      [run.data.theme, run.data.value, ad.id]
+    );
+    if (result.affectedRows === 0) {
+      res.status(400).json({ message: 'This ad is not pending.' });
+      return;
+    }
+    if (ad.user_id) {
+      await db.query(
+        "INSERT INTO notifications (user_id, type, title, body) VALUES (?, 'ad', 'Ad approved', ?)",
+        [ad.user_id, `Your ad "${ad.product}" is now live on Home.`]
+      );
+    }
+    addAuditLog(`Approved ad #${ad.id}`, `Ad "${ad.product}"`, res.locals.admin.name);
+    res.json({ message: 'Ad approved and live.' });
+  } catch (err) {
+    console.error('Approve ad failed:', err);
+    res.status(500).json({ message: 'Could not approve the ad.' });
+  }
+});
+
+// Admin: reject a pending ad
+app.post('/api/admin/ads/:id/reject', async (req: Request, res: Response) => {
+  const reason = String(req.body?.reason ?? '').trim();
+  if (reason.length < 3 || reason.length > 255) {
+    res.status(400).json({ message: 'Enter a reason of 3 to 255 characters.' });
+    return;
+  }
+  try {
+    const [rows] = await db.query<RowDataPacket[]>(
+      'SELECT id, user_id, product FROM ads WHERE id = ? LIMIT 1',
+      [req.params.id]
+    );
+    const ad = rows[0];
+    if (!ad) {
+      res.status(404).json({ message: 'Ad not found.' });
+      return;
+    }
+    const [result] = await db.query<ResultSetHeader>(
+      "UPDATE ads SET status = 'rejected', reject_reason = ?, reviewed_at = NOW() WHERE id = ? AND status = 'pending'",
+      [reason, ad.id]
+    );
+    if (result.affectedRows === 0) {
+      res.status(400).json({ message: 'This ad is not pending.' });
+      return;
+    }
+    if (ad.user_id) {
+      await db.query(
+        "INSERT INTO notifications (user_id, type, title, body) VALUES (?, 'ad', 'Ad rejected', ?)",
+        [ad.user_id, `Your ad "${ad.product}" was rejected. Reason: ${reason}`]
+      );
+    }
+    addAuditLog(`Rejected ad #${ad.id} (${reason})`, `Ad "${ad.product}"`, res.locals.admin.name);
+    res.json({ message: 'Ad rejected.' });
+  } catch (err) {
+    console.error('Reject ad failed:', err);
+    res.status(500).json({ message: 'Could not reject the ad.' });
+  }
+});
+
+// Admin: stop a live ad early
+app.post('/api/admin/ads/:id/stop', async (req: Request, res: Response) => {
+  try {
+    const [result] = await db.query<ResultSetHeader>(
+      "UPDATE ads SET status = 'stopped', ends_at = NOW() WHERE id = ? AND status = 'live'",
+      [req.params.id]
+    );
+    if (result.affectedRows === 0) {
+      res.status(400).json({ message: 'Only a live ad can be stopped.' });
+      return;
+    }
+    addAuditLog(`Stopped ad #${req.params.id}`, `Ad #${req.params.id}`, res.locals.admin.name);
+    res.json({ message: 'Ad stopped.' });
+  } catch (err) {
+    console.error('Stop ad failed:', err);
+    res.status(500).json({ message: 'Could not stop the ad.' });
+  }
+});
+
+// Admin: delete an ad (hidden from Home and from the user, kept in the admin list)
+app.post('/api/admin/ads/:id/delete', async (req: Request, res: Response) => {
+  const reason = String(req.body?.reason ?? '').trim();
+  if (reason.length < 3 || reason.length > 255) {
+    res.status(400).json({ message: 'Enter a reason of 3 to 255 characters.' });
+    return;
+  }
+  try {
+    const [rows] = await db.query<RowDataPacket[]>(
+      'SELECT id, user_id, product FROM ads WHERE id = ? LIMIT 1',
+      [req.params.id]
+    );
+    const ad = rows[0];
+    if (!ad) {
+      res.status(404).json({ message: 'Ad not found.' });
+      return;
+    }
+    const [result] = await db.query<ResultSetHeader>(
+      "UPDATE ads SET status = 'deleted', delete_reason = ?, ends_at = NOW() WHERE id = ? AND status <> 'deleted'",
+      [reason, ad.id]
+    );
+    if (result.affectedRows === 0) {
+      res.status(400).json({ message: 'This ad is already deleted.' });
+      return;
+    }
+    if (ad.user_id) {
+      await db.query(
+        "INSERT INTO notifications (user_id, type, title, body) VALUES (?, 'ad', 'Ad removed', ?)",
+        [ad.user_id, `Your ad "${ad.product}" was removed by admin. Reason: ${reason}`]
+      );
+    }
+    addAuditLog(`Deleted ad #${ad.id} (${reason})`, `Ad "${ad.product}"`, res.locals.admin.name);
+    res.json({ message: 'Ad deleted.' });
+  } catch (err) {
+    console.error('Delete ad failed:', err);
+    res.status(500).json({ message: 'Could not delete the ad.' });
+  }
+});
 
 // Admin: logout (the panel clears its own token; this is here for the API call)
 app.post('/api/admin/logout', (_req: Request, res: Response) => {

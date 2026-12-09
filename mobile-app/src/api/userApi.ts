@@ -1,4 +1,4 @@
-import { API_BASE_URL } from '../context/UserContext';
+import { API_BASE_URL, authEvents } from '../context/UserContext';
 
 // Use for every user call. Example: userFetch('/offers', token)
 export async function userFetch<T = any>(
@@ -17,8 +17,8 @@ export async function userFetch<T = any>(
 
   const data = await res.json().catch(() => ({}));
 
-  if (!res.ok) {
-    throw new Error(data.error || data.message || `Request failed (status ${res.status})`);
-  }
+     if (res.status === 401 && data.code === 'LOGGED_IN_ELSEWHERE') {
+      authEvents.onLoggedOut?.();
+    }
   return data as T;
 }

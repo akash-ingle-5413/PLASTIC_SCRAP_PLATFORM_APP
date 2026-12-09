@@ -9,7 +9,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { API_BASE_URL, useUser } from '../../context/UserContext';
 
@@ -23,6 +23,7 @@ export default function AccountScreen() {
     syncUserFromServer,
     logoutUser,
   } = useUser();
+  const router = useRouter();
 
   const [verificationStatus, setVerificationStatus] = useState<string>('not_submitted');
   const [rejectionReason, setRejectionReason] = useState<string | null>(null);
@@ -183,9 +184,24 @@ export default function AccountScreen() {
             ? 'You can see poster names, mobile numbers, and use the Call and WhatsApp buttons on offers from other subscribers.'
             : 'Free users see offers with poster details hidden, and their own offers show without a name or number. Contact the CodeOne team to subscribe.'}
         </Text>
+        <TouchableOpacity style={styles.planBtn} onPress={() => router.push('/plans')}>
+          <Text style={styles.planBtnText}>View & Get Plans</Text>
+        </TouchableOpacity>
+      </View>
+
+            {/* My Ads */}
+      <View style={styles.sectionCard}>
+        <Text style={styles.sectionTitle}>My Ads</Text>
+        <Text style={styles.sectionDesc}>
+          Promote your product on the Home screen. Ads are checked by admin before they go live.
+        </Text>
+        <TouchableOpacity style={styles.planBtn} onPress={() => router.push('/my-ads')}>
+          <Text style={styles.planBtnText}>Post & Manage Ads</Text>
+        </TouchableOpacity>
       </View>
 
       {/* Verification */}
+      
       <View style={styles.sectionCard}>
         <Text style={styles.sectionTitle}>Business Verification</Text>
         <Text style={styles.sectionDesc}>
@@ -332,6 +348,14 @@ const styles = StyleSheet.create({
   proPillText: { color: '#78350F' },
   expiryText: { fontSize: 12, fontWeight: '600', color: GREEN, marginTop: 3 },
   sectionDesc: { fontSize: 13, color: '#555', lineHeight: 18, marginTop: 6 },
+  planBtn: {
+    marginTop: 10,
+    backgroundColor: GREEN,
+    borderRadius: 8,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  planBtnText: { color: '#FFF', fontSize: 14, fontWeight: '700' },
   rejectText: { color: '#C62828', fontSize: 12, fontWeight: '600', marginTop: 8 },
   verifyBtn: {
     marginTop: 10,

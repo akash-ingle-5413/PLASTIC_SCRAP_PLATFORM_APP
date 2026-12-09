@@ -1,7 +1,8 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Linking,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -11,6 +12,7 @@ import {
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useUser } from '../../context/UserContext';
 import { userFetch } from '../../api/userApi';
 import { priceText, qtyText, timeAgo } from '../../utils/format';
@@ -39,6 +41,41 @@ type RateRow = {
   direction: 'up' | 'down' | 'same';
 };
 
+type AdItem = {
+  id: number;
+  product: string;
+  adType: 'sell' | 'buy';
+  quantity: number;
+  unit: string;
+  price: number | null;
+  negotiable: boolean;
+  company: string;
+  city: string | null;
+  message: string | null;
+  contact: string;
+  theme: string;
+  isAdminAd: boolean;
+  direction: 'up' | 'down' | 'same';
+};
+
+const AD_GRADIENTS: Record<string, [string, string]> = {
+  green: ['#064E3B', '#1B7F4B'],
+  blue: ['#1E3A8A', '#3B82F6'],
+  orange: ['#C2410C', '#FB923C'],
+  dark: ['#111827', '#4B5563'],
+  purple: ['#5B21B6', '#A78BFA'],
+};
+
+// Shows first digit and masks remaining digits with '*' for free users (e.g. 23 -> 2*)
+function formatMaskedRate(rate: number, isSubscriber: boolean): string {
+  if (isSubscriber) return `₹${rate} / kg`;
+  const raw = String(Math.round(Number(rate) || 0));
+  if (!raw) return '₹* / kg';
+  const firstDigit = raw[0];
+  const hiddenPart = '*'.repeat(Math.max(1, raw.length - 1));
+  return `₹${firstDigit}${hiddenPart} / kg`;
+}
+
 export default function HomeScreen() {
   const router = useRouter();
   const { currentUser, isSubscriber, planExpiry, syncUserFromServer } = useUser();
@@ -49,6 +86,11 @@ export default function HomeScreen() {
   const [unread, setUnread] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [ads, setAds] = useState<AdItem[]>([]);
+  const [adIndex, setAdIndex] = useState(0);
+  const [adWidth, setAdWidth] = useState(0);
+  const adScroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const adPos = useRef(0);
 
   const load = async () => {
     try {
@@ -61,6 +103,16 @@ export default function HomeScreen() {
       setOffers(data.offers.slice(0, 10));
       setRates(rateData.rates);
       setUnread(countData.unread);
+      // Ads must never break Home, so they have their own try/catch
+      try {
+        const adData = await userFetch<{ ads: AdItem[] }>('/ads/live', token);
+        setAds(adData.ads);
+        adPos.current = 0;
+        setAdIndex(0);
+        adScroll.current?.scrollTo({ x: 0, animated: false });
+      } catch {
+        setAds([]);
+      }
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Could not load offers.');
     } finally {
@@ -75,6 +127,18 @@ export default function HomeScreen() {
       load();
     }, [token])
   );
+
+  // Slide to the next ad every 4 seconds
+  useEffect(() => {
+    if (ads.length < 2 || adWidth === 0) return;
+    const timer = setInterval(() => {
+      const next = (adPos.current + 1) % ads.length;
+      adPos.current = next;
+      setAdIndex(next);
+      adScroll.current?.scrollTo({ x: next * adWidth, animated: true });
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [ads.length, adWidth]);
 
   return (
     <ScrollView
@@ -111,14 +175,20 @@ export default function HomeScreen() {
           </Text>
         </View>
 
-        <TouchableOpacity style={styles.bellBtn} onPress={() => router.push('/notifications')}>
-          <Ionicons name="notifications-outline" size={22} color={GREEN} />
-          {unread > 0 && (
-            <View style={styles.badge}>
-              <Text style={styles.badgeText}>{unread > 9 ? '9+' : unread}</Text>
-            </View>
-          )}
-        </TouchableOpacity>
+        <View style={styles.headerActions}>
+          <TouchableOpacity style={styles.plansChipBtn} onPress={() => router.push('/plans')}>
+            <Text style={styles.plansChipText}>Plans</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity style={styles.bellBtn} onPress={() => router.push('/notifications')}>
+            <Ionicons name="notifications-outline" size={22} color={GREEN} />
+            {unread > 0 && (
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>{unread > 9 ? '9+' : unread}</Text>
+              </View>
+            )}
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Plan banner */}
@@ -140,6 +210,86 @@ export default function HomeScreen() {
               activate your plan.
             </Text>
           </View>
+          <TouchableOpacity style={styles.upgradeActionBtn} onPress={() => router.push('/plans')}>
+            <Text style={styles.upgradeActionText}>Get Plan</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* Ads carousel */}
+      {ads.length > 0 && (
+        <View style={styles.adSection}>
+          <View
+            style={styles.adWrap}
+            onLayout={(e) => setAdWidth(e.nativeEvent.layout.width)}
+          >
+            <ScrollView
+              ref={adScroll}
+              horizontal
+              pagingEnabled
+              showsHorizontalScrollIndicator={false}
+              onMomentumScrollEnd={(e) => {
+                if (adWidth === 0) return;
+                const idx = Math.round(e.nativeEvent.contentOffset.x / adWidth);
+                adPos.current = idx;
+                setAdIndex(idx);
+              }}
+            >
+              {ads.map((ad) => (
+                <LinearGradient
+                  key={ad.id}
+                  colors={AD_GRADIENTS[ad.theme] ?? AD_GRADIENTS.green}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={[styles.adCard, { width: adWidth }]}
+                >
+                  <View style={styles.adTopRow}>
+                    <View style={styles.adTypeBadge}>
+                      <Text style={styles.adTypeText}>{ad.adType.toUpperCase()}</Text>
+                    </View>
+                    <Text style={styles.adTag}>{ad.isAdminAd ? 'FEATURED' : 'AD'}</Text>
+                  </View>
+
+                  <Text style={styles.adProduct} numberOfLines={1}>
+                    {ad.product}
+                  </Text>
+                  <Text style={styles.adPrice}>
+                    {ad.quantity} {ad.unit} ·{' '}
+                    {ad.negotiable ? 'Negotiable' : `₹${ad.price} / ${ad.unit}`}
+                  </Text>
+                  <Text style={styles.adCompany} numberOfLines={1}>
+                    {ad.company}
+                    {ad.city ? ` · ${ad.city}` : ''}
+                  </Text>
+                  {!!ad.message && (
+                    <Text style={styles.adMessage} numberOfLines={2}>
+                      {ad.message}
+                    </Text>
+                  )}
+
+                  <TouchableOpacity
+                    style={styles.adCallBtn}
+                    onPress={() =>
+                      Linking.openURL(`tel:${ad.contact}`).catch(() =>
+                        Alert.alert('Cannot call', `Call this number: ${ad.contact}`)
+                      )
+                    }
+                  >
+                    <Ionicons name="call" size={16} color="#111" />
+                    <Text style={styles.adCallText}>Call {ad.contact}</Text>
+                  </TouchableOpacity>
+                </LinearGradient>
+              ))}
+            </ScrollView>
+          </View>
+
+          {ads.length > 1 && (
+            <View style={styles.adDots}>
+              {ads.map((ad, i) => (
+                <View key={ad.id} style={[styles.adDot, i === adIndex && styles.adDotActive]} />
+              ))}
+            </View>
+          )}
         </View>
       )}
 
@@ -162,7 +312,7 @@ export default function HomeScreen() {
         </TouchableOpacity>
       </View>
 
-            {/* Today's Rates */}
+      {/* Today's Rates */}
       <View style={styles.sectionHeader}>
         <Text style={styles.sectionTitle}>Today&apos;s Rates</Text>
         <TouchableOpacity onPress={() => router.push('/rates')}>
@@ -181,7 +331,7 @@ export default function HomeScreen() {
               </Text>
             </View>
             <View style={styles.rateRight}>
-              <Text style={styles.ratePrice}>₹{r.rate} / kg</Text>
+              <Text style={styles.ratePrice}>{formatMaskedRate(r.rate, isSubscriber)}</Text>
               <Text
                 style={{
                   fontSize: 12,
@@ -190,7 +340,11 @@ export default function HomeScreen() {
                   color: r.direction === 'up' ? GREEN : r.direction === 'down' ? '#D32F2F' : '#777',
                 }}
               >
-                {r.direction === 'up' ? `▲ ₹${Math.abs(r.change)}` : r.direction === 'down' ? `▼ ₹${Math.abs(r.change)}` : '—'}
+                {r.direction === 'up'
+                  ? `▲ ₹${Math.abs(r.change)}`
+                  : r.direction === 'down'
+                  ? `▼ ₹${Math.abs(r.change)}`
+                  : '—'}
               </Text>
             </View>
           </TouchableOpacity>
@@ -267,6 +421,14 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   headerLeft: { flex: 1 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  plansChipBtn: {
+    backgroundColor: GREEN,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 18,
+  },
+  plansChipText: { color: '#FFF', fontSize: 12, fontWeight: '700' },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   brandTitle: { fontSize: 22, fontWeight: '700', color: GREEN },
   proHeaderBadge: {
@@ -296,7 +458,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E0E0E0',
   },
-    badge: {
+  badge: {
     position: 'absolute',
     top: -2,
     right: -2,
@@ -332,8 +494,46 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#FDE68A',
   },
+  upgradeActionBtn: {
+    backgroundColor: GREEN,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  upgradeActionText: { color: '#FFF', fontSize: 12, fontWeight: '700' },
   upgradeTitle: { fontSize: 14, fontWeight: '700', color: '#92400E' },
   upgradeSub: { fontSize: 12, color: '#78350F', marginTop: 3 },
+  adSection: { marginBottom: 16 },
+  adWrap: { borderRadius: 14, overflow: 'hidden' },
+  adCard: { padding: 16, minHeight: 170, justifyContent: 'center' },
+  adTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  adTypeBadge: {
+    backgroundColor: 'rgba(255,255,255,0.25)',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 10,
+  },
+  adTypeText: { color: '#FFF', fontSize: 11, fontWeight: '800' },
+  adTag: { color: 'rgba(255,255,255,0.8)', fontSize: 10, fontWeight: '700', letterSpacing: 1 },
+  adProduct: { color: '#FFF', fontSize: 22, fontWeight: '800', marginTop: 8 },
+  adPrice: { color: '#FFF', fontSize: 15, fontWeight: '700', marginTop: 4 },
+  adCompany: { color: 'rgba(255,255,255,0.9)', fontSize: 13, marginTop: 4 },
+  adMessage: { color: 'rgba(255,255,255,0.85)', fontSize: 12, marginTop: 4 },
+  adCallBtn: {
+    marginTop: 12,
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#FFF',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+  },
+  adCallText: { color: '#111', fontSize: 13, fontWeight: '700' },
+  adDots: { flexDirection: 'row', justifyContent: 'center', gap: 6, marginTop: 8 },
+  adDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#CBD5E1' },
+  adDotActive: { backgroundColor: GREEN, width: 18 },
   quickRow: { flexDirection: 'row', gap: 10, marginBottom: 20 },
   quickBtn: {
     flex: 1,
