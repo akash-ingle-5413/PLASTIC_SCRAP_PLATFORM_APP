@@ -4,6 +4,7 @@ import {
   Alert,
   FlatList,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   StyleSheet,
   Switch,
@@ -17,6 +18,8 @@ import { adminFetch } from '../../api/adminApi';
 
 type Item = {
   id: number;
+  category?: 'plastic' | 'other';
+  unit?: 'kg' | 'tonne';
   polymer: string;
   product_form: string;
   grade: string;
@@ -33,6 +36,100 @@ export default function AdminRatesScreen() {
   const [values, setValues] = useState<Record<number, string>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState<Item | null>(null);
+  const [prodName, setProdName] = useState('');
+  const [prodUnit, setProdUnit] = useState<'kg' | 'tonne'>('kg');
+  const [prodRate, setProdRate] = useState('');
+  const [prodFree, setProdFree] = useState(false);
+  const [submittingForm, setSubmittingForm] = useState(false);
+
+  const openAddModal = () => {
+    setEditingItem(null);
+    setProdName('');
+    setProdUnit('kg');
+    setProdRate('');
+    setProdFree(false);
+    setModalOpen(true);
+  };
+
+  const openEditModal = (item: Item) => {
+    setEditingItem(item);
+    setProdName(item.polymer);
+    setProdUnit(item.unit === 'tonne' ? 'tonne' : 'kg');
+    setProdRate(item.current_rate !== null ? String(Number(item.current_rate)) : '');
+    setProdFree(!!item.show_to_free);
+    setModalOpen(true);
+  };
+
+  const saveProductRate = async () => {
+    const isOther = !editingItem || editingItem.category === 'other';
+    const cleanName = prodName.trim();
+    const cleanRate = prodRate.trim();
+
+    if (isOther && (cleanName.length < 2 || cleanName.length > 30)) {
+      Alert.alert('Check name', 'Product name must be 2 to 30 characters.');
+      return;
+    }
+    if (cleanRate && !isValid(cleanRate)) {
+      Alert.alert('Check rate', 'Rate must be more than 0 (up to 2 decimals).');
+      return;
+    }
+
+    try {
+      setSubmittingForm(true);
+      if (editingItem) {
+        await adminFetch(`/admin/rates/${editingItem.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            ...(isOther ? { name: cleanName } : {}),
+            unit: prodUnit,
+            rate: cleanRate || undefined,
+            showToFree: prodFree,
+          }),
+        });
+      } else {
+        await adminFetch('/admin/rates', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: cleanName,
+            unit: prodUnit,
+            rate: cleanRate || undefined,
+            showToFree: prodFree,
+          }),
+        });
+      }
+      setModalOpen(false);
+      load();
+    } catch (err: any) {
+      Alert.alert('Failed', err.message || 'Could not save rate item.');
+    } finally {
+      setSubmittingForm(false);
+    }
+  };
+
+  const deleteRateItem = (item: Item) => {
+    const label =
+      item.category === 'other' || item.product_form === '-'
+        ? item.polymer
+        : `${item.polymer} · ${item.product_form} (${item.grade})`;
+
+    Alert.alert('Delete rate item', `Delete "${label}" permanently?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await adminFetch(`/admin/rates/${item.id}`, { method: 'DELETE' });
+            load();
+          } catch (err: any) {
+            Alert.alert('Failed', err.message || 'Could not delete rate item.');
+          }
+        },
+      },
+    ]);
+  };
 
   const load = async () => {
     try {
@@ -82,7 +179,11 @@ export default function AdminRatesScreen() {
       const v = (values[item.id] ?? '').trim();
       if (!v) continue;
       if (!isValid(v)) {
-        Alert.alert('Check the rate', `${item.polymer} ${item.product_form} (${item.grade}) needs a number more than 0.`);
+        const label =
+          item.category === 'other' || item.product_form === '-'
+            ? item.polymer
+            : `${item.polymer} ${item.product_form} (${item.grade})`;
+        Alert.alert('Check the rate', `${label} needs a number more than 0.`);
         return;
       }
       entries.push({ id: item.id, rate: v });
@@ -126,15 +227,23 @@ export default function AdminRatesScreen() {
   const renderItem = ({ item }: { item: Item }) => {
     const v = values[item.id] ?? '';
     const moved = item.current_rate !== null && v !== '' && Number(v) !== Number(item.current_rate);
+    const isOther = item.category === 'other' || (item.product_form === '-' && item.grade === '-');
+    const titleText = isOther
+      ? item.polymer
+      : item.product_form && item.product_form !== '-'
+        ? `${item.polymer} · ${item.product_form}`
+        : item.polymer;
+    const gradeText = item.grade && item.grade !== '-' ? item.grade : null;
+
     return (
       <View style={styles.card}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.name}>
-            {item.polymer} · {item.product_form}
-          </Text>
-          <Text style={styles.sub}>{item.grade}</Text>
+          <Text style={styles.name}>{titleText}</Text>
+          {gradeText && <Text style={styles.sub}>{gradeText}</Text>}
           <Text style={styles.sub}>
-            {item.updated_at ? `Last: ₹${Number(item.current_rate)} on ${new Date(item.updated_at).toLocaleDateString()}` : 'Not published yet'}
+            {item.updated_at
+              ? `Last: ₹${Number(item.current_rate)} on ${new Date(item.updated_at).toLocaleDateString()}`
+              : 'Not published yet'}
           </Text>
           <View style={styles.freeRow}>
             <Switch
@@ -144,9 +253,17 @@ export default function AdminRatesScreen() {
             />
             <Text style={styles.sub}>Show to Free users</Text>
           </View>
+          <View style={styles.actionRow}>
+            <TouchableOpacity onPress={() => openEditModal(item)}>
+              <Text style={styles.editText}>Edit</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => deleteRateItem(item)}>
+              <Text style={styles.delText}>Delete</Text>
+            </TouchableOpacity>
+          </View>
         </View>
         <View style={styles.inputBox}>
-          <Text style={styles.rs}>₹/kg</Text>
+          <Text style={styles.rs}>₹/{item.unit || 'kg'}</Text>
           <TextInput
             style={[styles.input, moved && styles.inputMoved]}
             keyboardType="decimal-pad"
@@ -159,6 +276,8 @@ export default function AdminRatesScreen() {
     );
   };
 
+  const isEditingOther = !editingItem || editingItem.category === 'other' || (editingItem.product_form === '-' && editingItem.grade === '-');
+
   return (
     <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={styles.header}>
@@ -166,7 +285,9 @@ export default function AdminRatesScreen() {
           <Text style={styles.back}>‹ Back</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Daily Rates</Text>
-        <View style={{ width: 50 }} />
+        <TouchableOpacity onPress={openAddModal}>
+          <Text style={styles.addBtn}>+ Add</Text>
+        </TouchableOpacity>
       </View>
 
       {loading ? (
@@ -200,6 +321,77 @@ export default function AdminRatesScreen() {
           </View>
         </>
       )}
+
+      <Modal visible={modalOpen} transparent animationType="slide" onRequestClose={() => setModalOpen(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>
+              {editingItem
+                ? isEditingOther
+                  ? 'Edit Product Rate'
+                  : `Edit ${editingItem.polymer}`
+                : 'Add Product Rate'}
+            </Text>
+
+            {isEditingOther ? (
+              <>
+                <Text style={styles.label}>Product Name</Text>
+                <TextInput
+                  style={styles.modalInput}
+                  placeholder="e.g. Copper Scrap, Iron HMS"
+                  value={prodName}
+                  onChangeText={setProdName}
+                  maxLength={30}
+                />
+              </>
+            ) : (
+              <Text style={styles.sub}>
+                {editingItem?.polymer} · {editingItem?.product_form} ({editingItem?.grade})
+              </Text>
+            )}
+
+            <Text style={styles.label}>Unit</Text>
+            <View style={styles.unitRow}>
+              {(['kg', 'tonne'] as const).map((u) => (
+                <TouchableOpacity
+                  key={u}
+                  style={[styles.unitChip, prodUnit === u && styles.unitChipOn]}
+                  onPress={() => setProdUnit(u)}
+                >
+                  <Text style={[styles.unitText, prodUnit === u && styles.unitTextOn]}>{u}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <Text style={styles.label}>Rate (₹ per {prodUnit})</Text>
+            <TextInput
+              style={styles.modalInput}
+              placeholder="0.00"
+              keyboardType="decimal-pad"
+              value={prodRate}
+              onChangeText={setProdRate}
+            />
+
+            <View style={styles.freeRow}>
+              <Switch value={prodFree} onValueChange={setProdFree} trackColor={{ true: GREEN }} />
+              <Text style={styles.sub}>Show to Free users</Text>
+            </View>
+
+            <View style={styles.modalBtns}>
+              <TouchableOpacity style={styles.cancelBtn} onPress={() => setModalOpen(false)}>
+                <Text style={styles.cancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.saveBtn, submittingForm && { opacity: 0.7 }]}
+                disabled={submittingForm}
+                onPress={saveProductRate}
+              >
+                <Text style={styles.buttonText}>{submittingForm ? 'Saving...' : 'Save'}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -263,4 +455,41 @@ const styles = StyleSheet.create({
   },
   button: { backgroundColor: GREEN, borderRadius: 8, paddingVertical: 14, alignItems: 'center' },
   buttonText: { color: '#FFF', fontSize: 16, fontWeight: '700' },
+  addBtn: { color: GREEN, fontSize: 15, fontWeight: '700', width: 50, textAlign: 'right' },
+  actionRow: { flexDirection: 'row', gap: 16, marginTop: 8 },
+  editText: { color: GREEN, fontSize: 13, fontWeight: '600' },
+  delText: { color: '#D32F2F', fontSize: 13, fontWeight: '600' },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: { backgroundColor: '#FFF', borderRadius: 12, padding: 18 },
+  modalTitle: { fontSize: 17, fontWeight: '700', color: '#111', marginBottom: 12 },
+  label: { fontSize: 12, fontWeight: '600', color: '#444', marginTop: 8, marginBottom: 4 },
+  modalInput: {
+    borderWidth: 1,
+    borderColor: '#CCC',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 15,
+    backgroundColor: '#FFF',
+  },
+  unitRow: { flexDirection: 'row', gap: 10, marginTop: 2 },
+  unitChip: {
+    borderWidth: 1,
+    borderColor: '#CCC',
+    borderRadius: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 7,
+  },
+  unitChipOn: { backgroundColor: GREEN, borderColor: GREEN },
+  unitText: { fontSize: 13, fontWeight: '600', color: '#333' },
+  unitTextOn: { color: '#FFF' },
+  modalBtns: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 16 },
+  cancelBtn: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 8, backgroundColor: '#EEE' },
+  cancelText: { color: '#333', fontWeight: '600' },
+  saveBtn: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: 8, backgroundColor: GREEN },
 });

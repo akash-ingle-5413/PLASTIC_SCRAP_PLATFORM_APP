@@ -2116,8 +2116,8 @@ app.get('/api/rates', requireUser, async (_req: Request, res: Response) => {
   const seeAll = plan.features.see_all_rates === true;
 
   try {
-    const [rows] = await db.query<RowDataPacket[]>(
-      `SELECT id, polymer, product_form, grade, current_rate, previous_rate, updated_at
+   const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT id, category, unit, polymer, product_form, grade, current_rate, previous_rate, updated_at
        FROM rate_items
        WHERE active = 1 AND current_rate IS NOT NULL ${seeAll ? '' : 'AND show_to_free = 1'}
        ORDER BY polymer, product_form, grade`
@@ -2143,6 +2143,8 @@ app.get('/api/rates', requireUser, async (_req: Request, res: Response) => {
         const diff = prev === null ? 0 : Math.round((cur - prev) * 100) / 100;
         return {
           id: r.id,
+          category: r.category || 'plastic',
+          unit: r.unit || 'kg',
           polymer: r.polymer,
           productForm: r.product_form,
           grade: r.grade,
@@ -3424,7 +3426,7 @@ app.get('/api/admin/offer-stats', async (_req: Request, res: Response) => {
 app.get('/api/admin/rates', async (_req: Request, res: Response) => {
   try {
     const [rows] = await db.query<RowDataPacket[]>(
-      `SELECT id, polymer, product_form, grade, show_to_free, current_rate, previous_rate, updated_at
+      `SELECT id, category, unit, polymer, product_form, grade, show_to_free, current_rate, previous_rate, updated_at
        FROM rate_items WHERE active = 1
        ORDER BY polymer, product_form, grade`
     );
@@ -3432,6 +3434,163 @@ app.get('/api/admin/rates', async (_req: Request, res: Response) => {
   } catch (err) {
     console.error('Admin rates failed:', err);
     res.status(500).json({ message: 'Could not load rates.' });
+  }
+});
+
+// Admin: add a new product rate row (other category)
+app.post('/api/admin/rates', async (req: Request, res: Response) => {
+  const name = String(req.body?.name ?? '').trim();
+  const unit = req.body?.unit === 'tonne' ? 'tonne' : 'kg';
+  const showToFree = req.body?.showToFree === true || req.body?.show_to_free === 1 || req.body?.show_to_free === true ? 1 : 0;
+  const rateText = String(req.body?.rate ?? '').trim();
+
+  if (name.length < 2 || name.length > 30) {
+    res.status(400).json({ message: 'Product name must be 2 to 30 characters.' });
+    return;
+  }
+
+  let currentRate: number | null = null;
+  if (rateText !== '') {
+    if (!/^\d+(\.\d{1,2})?$/.test(rateText) || Number(rateText) <= 0 || Number(rateText) > 10000000) {
+      res.status(400).json({ message: 'Rate must be more than 0, with up to 2 decimals.' });
+      return;
+    }
+    currentRate = Number(rateText);
+  }
+
+  try {
+    const [result] = await db.query<ResultSetHeader>(
+      `INSERT INTO rate_items
+        (category, unit, polymer, product_form, grade, show_to_free, active, current_rate, previous_rate, updated_at)
+       VALUES ('other', ?, ?, '-', '-', ?, 1, ?, NULL, ?)`,
+      [name, name, showToFree, currentRate, currentRate !== null ? new Date() : null]
+    );
+    addAuditLog(`Added rate item #${result.insertId} (${name})`, `${unit}, free=${showToFree}`, res.locals.admin.name);
+    res.json({ message: 'Rate item added.', id: result.insertId });
+  } catch (err: any) {
+    if (err?.code === 'ER_DUP_ENTRY') {
+      res.status(409).json({ message: 'A rate item with this name already exists.' });
+      return;
+    }
+    console.error('Add rate item failed:', err);
+    res.status(500).json({ message: 'Could not add rate item.' });
+  }
+});
+
+// Admin: edit an existing rate item (name, unit, showToFree, rate)
+app.put('/api/admin/rates/:id', async (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ message: 'Invalid rate item id.' });
+    return;
+  }
+
+  try {
+    const [existingRows] = await db.query<RowDataPacket[]>(
+      'SELECT id, category, unit, polymer, show_to_free, current_rate FROM rate_items WHERE id = ? LIMIT 1',
+      [id]
+    );
+    const existing = existingRows[0];
+    if (!existing) {
+      res.status(404).json({ message: 'Rate row not found.' });
+      return;
+    }
+
+    const nextName =
+      req.body?.name !== undefined ? String(req.body.name).trim() : String(existing.polymer);
+    if (existing.category === 'other' && (nextName.length < 2 || nextName.length > 30)) {
+      res.status(400).json({ message: 'Product name must be 2 to 30 characters.' });
+      return;
+    }
+
+    const nextUnit =
+      req.body?.unit === 'tonne' || req.body?.unit === 'kg'
+        ? req.body.unit
+        : existing.unit || 'kg';
+
+    const nextFree =
+      req.body?.showToFree !== undefined
+        ? req.body.showToFree ? 1 : 0
+        : req.body?.show_to_free !== undefined
+          ? req.body.show_to_free ? 1 : 0
+          : existing.show_to_free;
+
+    let nextRate: number | null = existing.current_rate === null ? null : Number(existing.current_rate);
+    let prevRate: number | null = null;
+    let touchTime = false;
+
+    if (req.body?.rate !== undefined && String(req.body.rate).trim() !== '') {
+      const rateText = String(req.body.rate).trim();
+      if (!/^\d+(\.\d{1,2})?$/.test(rateText) || Number(rateText) <= 0 || Number(rateText) > 10000000) {
+        res.status(400).json({ message: 'Rate must be more than 0, with up to 2 decimals.' });
+        return;
+      }
+      const parsed = Number(rateText);
+      if (existing.current_rate !== null && Number(existing.current_rate) !== parsed) {
+        prevRate = Number(existing.current_rate);
+      }
+      nextRate = parsed;
+      touchTime = true;
+    }
+
+    if (touchTime) {
+      await db.query(
+        `UPDATE rate_items
+         SET polymer = ?, unit = ?, show_to_free = ?, current_rate = ?,
+             previous_rate = COALESCE(?, previous_rate), updated_at = NOW()
+         WHERE id = ?`,
+        [existing.category === 'other' ? nextName : existing.polymer, nextUnit, nextFree, nextRate, prevRate, id]
+      );
+    } else {
+      await db.query(
+        `UPDATE rate_items
+         SET polymer = ?, unit = ?, show_to_free = ?
+         WHERE id = ?`,
+        [existing.category === 'other' ? nextName : existing.polymer, nextUnit, nextFree, id]
+      );
+    }
+
+    addAuditLog(`Updated rate item #${id} (${nextName})`, `${nextUnit}, free=${nextFree}`, res.locals.admin.name);
+    res.json({ message: 'Rate item updated.' });
+  } catch (err: any) {
+    if (err?.code === 'ER_DUP_ENTRY') {
+      res.status(409).json({ message: 'Duplicate rate item name.' });
+      return;
+    }
+    console.error('Update rate item failed:', err);
+    res.status(500).json({ message: 'Could not update rate item.' });
+  }
+});
+
+// Admin: delete a rate item
+app.delete('/api/admin/rates/:id', async (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ message: 'Invalid rate item id.' });
+    return;
+  }
+
+  try {
+    const [rows] = await db.query<RowDataPacket[]>(
+      'SELECT id, polymer, unit FROM rate_items WHERE id = ? LIMIT 1',
+      [id]
+    );
+    const item = rows[0];
+    if (!item) {
+      res.status(404).json({ message: 'Rate row not found.' });
+      return;
+    }
+
+    await db.query('DELETE FROM rate_items WHERE id = ?', [id]);
+    addAuditLog(`Deleted rate item #${id} (${item.polymer})`, `${item.unit || 'kg'}`, res.locals.admin.name);
+    res.json({ message: 'Rate item deleted.' });
+  } catch (err: any) {
+    if (err?.code === 'ER_ROW_IS_REFERENCED_2') {
+      res.status(409).json({ message: 'Cannot delete rate item because rate history references it.' });
+      return;
+    }
+    console.error('Delete rate item failed:', err);
+    res.status(500).json({ message: 'Could not delete rate item.' });
   }
 });
 
