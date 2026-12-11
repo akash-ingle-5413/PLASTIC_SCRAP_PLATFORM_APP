@@ -1,189 +1,254 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Button,
   Card,
+  Descriptions,
   Input,
   InputNumber,
   Modal,
   Popconfirm,
   Select,
   Space,
+  Spin,
   Table,
+  Tag,
   Typography,
   message,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
 import {
-  downgradeUser,
-  extendPro,
-  fetchDashboard,
-  resetUserPin,
-  toggleUserStatus,
-  toggleVerify,
-} from "../../api/users.api";
+  approveVerification,
+  blockSubscriber,
+  fetchSubscribers,
+  fetchVerification,
+  givePlanDays,
+  rejectVerification,
+  unblockSubscriber,
+} from "../../api/subscribers.api";
+import type { Subscriber } from "../../api/subscribers.api";
 import StatusTag from "../../components/StatusTag";
-import type { PlatformUser } from "../../types/user";
+
+const errText = (err: any) =>
+  err?.response?.data?.message || err?.response?.data?.error || "Action failed. Check the backend.";
+
+const isPaid = (u: Subscriber) =>
+  !!u.plan_expires_at && new Date(u.plan_expires_at).getTime() > Date.now();
 
 export default function SubscribersPage() {
   const queryClient = useQueryClient();
-  const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ["dashboard"],
-    queryFn: fetchDashboard,
-  });
+  const navigate = useNavigate();
 
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [planFilter, setPlanFilter] = useState<string | undefined>();
   const [statusFilter, setStatusFilter] = useState<string | undefined>();
 
-  const [extendUser, setExtendUser] = useState<PlatformUser | null>(null);
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search.trim()), 400);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ["subscribers", debouncedSearch],
+    queryFn: () => fetchSubscribers(debouncedSearch),
+  });
+
+  const [extendUser, setExtendUser] = useState<Subscriber | null>(null);
   const [days, setDays] = useState<number>(30);
 
-  const [pinUser, setPinUser] = useState<PlatformUser | null>(null);
-  const [newPin, setNewPin] = useState("");
+  const [blockUser, setBlockUser] = useState<Subscriber | null>(null);
+  const [blockReason, setBlockReason] = useState("");
 
-  const users = data?.users ?? [];
+  const [verifyUser, setVerifyUser] = useState<Subscriber | null>(null);
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [rejectReason, setRejectReason] = useState("");
+
+  const [busy, setBusy] = useState(false);
+
+  const verifyQ = useQuery({
+    queryKey: ["subscriber-verification", verifyUser?.id],
+    queryFn: () => fetchVerification(verifyUser!.id),
+    enabled: !!verifyUser,
+  });
+  const vr = verifyQ.data ?? null;
+
+  const users = data ?? [];
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
     return users.filter((u) => {
-      const matchSearch =
-        !q ||
-        u.fullName.toLowerCase().includes(q) ||
-        u.firmName.toLowerCase().includes(q) ||
-        u.mobile.includes(q);
-      const matchPlan = !planFilter || u.plan === planFilter;
-      const matchStatus = !statusFilter || u.status === statusFilter;
-      return matchSearch && matchPlan && matchStatus;
+      const matchPlan =
+        !planFilter || (planFilter === "PRO" ? isPaid(u) : !isPaid(u));
+      const matchStatus =
+        !statusFilter ||
+        (statusFilter === "ACTIVE" ? u.account_status === "active" : u.account_status === "blocked");
+      return matchPlan && matchStatus;
     });
-  }, [users, search, planFilter, statusFilter]);
+  }, [users, planFilter, statusFilter]);
+
+  const refreshAll = async () => {
+    await queryClient.invalidateQueries({ queryKey: ["subscribers"] });
+    await queryClient.invalidateQueries({ queryKey: ["admin-stats"] });
+  };
 
   // Runs one admin action, shows the result, and refreshes the table
   const runAction = async (action: () => Promise<unknown>, success: string) => {
     try {
       await action();
       message.success(success);
-      await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-    } catch (err: any) {
-      message.error(
-        err.response?.data?.error ||
-          err.response?.data?.message ||
-          "Action failed. Check the backend."
-      );
+      await refreshAll();
+    } catch (err) {
+      message.error(errText(err));
     }
   };
 
   const handleExtend = async () => {
     if (!extendUser) return;
-    await runAction(
-      () => extendPro(extendUser.id, days),
-      `Pro extended by ${days} days`
-    );
+    await runAction(() => givePlanDays(extendUser.id, days), `Plan extended by ${days} days`);
     setExtendUser(null);
     setDays(30);
   };
 
-  const handleResetPin = async () => {
-    if (!pinUser) return;
-    if (!/^\d{6}$/.test(newPin)) {
-      message.error("PIN must be exactly 6 digits");
+  const handleBlock = async () => {
+    if (!blockUser) return;
+    const clean = blockReason.trim();
+    if (clean.length < 3) {
+      message.error("Enter a reason of at least 3 characters");
       return;
     }
-    await runAction(() => resetUserPin(pinUser.id, newPin), "PIN reset done");
-    setPinUser(null);
-    setNewPin("");
+    await runAction(() => blockSubscriber(blockUser.id, clean), "Account blocked");
+    setBlockUser(null);
+    setBlockReason("");
   };
 
-  const columns: ColumnsType<PlatformUser> = [
+  const closeVerify = () => {
+    setVerifyUser(null);
+    setRejectOpen(false);
+    setRejectReason("");
+  };
+
+  const handleApprove = async () => {
+    if (!vr) return;
+    try {
+      setBusy(true);
+      await approveVerification(vr.id);
+      message.success("Verification approved");
+      await refreshAll();
+      closeVerify();
+    } catch (err) {
+      message.error(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReject = async () => {
+    if (!vr) return;
+    const clean = rejectReason.trim();
+    if (clean.length < 3) {
+      message.error("Enter a reason of at least 3 characters");
+      return;
+    }
+    try {
+      setBusy(true);
+      await rejectVerification(vr.id, clean);
+      message.success("Verification rejected");
+      await refreshAll();
+      closeVerify();
+    } catch (err) {
+      message.error(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const columns: ColumnsType<Subscriber> = [
     { title: "ID", dataIndex: "id", width: 90 },
     {
       title: "Name / Firm",
       render: (_, u) => (
         <div>
-          <div style={{ fontWeight: 600 }}>{u.fullName}</div>
-          <div style={{ color: "#888" }}>{u.firmName}</div>
+          <div style={{ fontWeight: 600 }}>{u.full_name}</div>
+          <div style={{ color: "#888" }}>{u.firm_name}</div>
         </div>
       ),
     },
     { title: "Mobile", dataIndex: "mobile" },
-    { title: "Type", dataIndex: "role" },
+    { title: "Type", dataIndex: "business_type" },
     {
       title: "Location",
       render: (_, u) => `${u.city}, ${u.state}`,
     },
     {
       title: "Plan",
-      render: (_, u) => <StatusTag value={u.plan} />,
-    },
-    {
-      title: "Pro Expiry",
-      dataIndex: "proExpiresAt",
-      render: (v) => v || "-",
-    },
-    {
-      title: "Verified",
       render: (_, u) => (
-        <StatusTag value={u.verified ? "VERIFIED" : "UNVERIFIED"} />
+        <div>
+          <StatusTag value={isPaid(u) ? "PRO" : "FREE"} />
+          {isPaid(u) && u.plan_name && (
+            <div style={{ color: "#888", fontSize: 12 }}>{u.plan_name}</div>
+          )}
+        </div>
       ),
     },
     {
+      title: "Plan Expiry",
+      render: (_, u) => (isPaid(u) ? new Date(u.plan_expires_at!).toLocaleDateString() : "-"),
+    },
+    {
+      title: "Verified",
+      render: (_, u) =>
+        u.verification_status === "approved" ? (
+          <StatusTag value="VERIFIED" />
+        ) : u.verification_status === "pending" ? (
+          <Tag color="orange">PENDING</Tag>
+        ) : (
+          <StatusTag value="UNVERIFIED" />
+        ),
+    },
+    {
       title: "Status",
-      render: (_, u) => <StatusTag value={u.status} />,
+      render: (_, u) =>
+        u.account_status === "blocked" ? <Tag color="red">BLOCKED</Tag> : <StatusTag value="ACTIVE" />,
     },
     {
       title: "Actions",
       fixed: "right",
-      width: 360,
+      width: 330,
       render: (_, u) => (
         <Space wrap size={4}>
+          <Button size="small" onClick={() => navigate(`/subscribers/${u.id}`)}>
+           View
+          </Button>
           <Button size="small" type="primary" onClick={() => setExtendUser(u)}>
             Extend Pro
           </Button>
 
-          {u.plan === "PRO" && (
+          {isPaid(u) && (
             <Popconfirm
-              title="Downgrade this user to FREE?"
-              onConfirm={() =>
-                runAction(() => downgradeUser(u.id), "Downgraded to FREE")
-              }
+              title="Remove the plan and move this user to FREE?"
+              onConfirm={() => runAction(() => givePlanDays(u.id, 0), "Downgraded to FREE")}
             >
               <Button size="small">Downgrade</Button>
             </Popconfirm>
           )}
 
-          <Popconfirm
-            title={u.verified ? "Revoke Verified badge?" : "Approve Verified badge?"}
-            onConfirm={() =>
-              runAction(
-                () => toggleVerify(u.id),
-                u.verified ? "Verified badge revoked" : "Verified badge approved"
-              )
-            }
-          >
-            <Button size="small">{u.verified ? "Unverify" : "Verify"}</Button>
-          </Popconfirm>
-
-          <Button size="small" onClick={() => setPinUser(u)}>
-            Reset PIN
+          <Button size="small" onClick={() => setVerifyUser(u)}>
+            {u.verification_status === "approved" ? "Verification" : "Verify"}
           </Button>
 
-          <Popconfirm
-            title={
-              u.status === "ACTIVE"
-                ? "Remove this account? The user loses access."
-                : "Restore this account?"
-            }
-            onConfirm={() =>
-              runAction(
-                () => toggleUserStatus(u.id),
-                u.status === "ACTIVE" ? "Account removed" : "Account restored"
-              )
-            }
-          >
-            <Button size="small" danger={u.status === "ACTIVE"}>
-              {u.status === "ACTIVE" ? "Remove" : "Restore"}
+          {u.account_status === "blocked" ? (
+            <Popconfirm
+              title="Restore this account?"
+              onConfirm={() => runAction(() => unblockSubscriber(u.id), "Account restored")}
+            >
+              <Button size="small">Restore</Button>
+            </Popconfirm>
+          ) : (
+            <Button size="small" danger onClick={() => setBlockUser(u)}>
+              Remove
             </Button>
-          </Popconfirm>
+          )}
         </Space>
       ),
     },
@@ -218,7 +283,7 @@ export default function SubscribersPage() {
             onChange={setStatusFilter}
             options={[
               { value: "ACTIVE", label: "Active" },
-              { value: "REMOVED", label: "Removed" },
+              { value: "BLOCKED", label: "Blocked" },
             ]}
           />
           <Button onClick={() => refetch()}>Refresh</Button>
@@ -240,39 +305,123 @@ export default function SubscribersPage() {
         pagination={{ pageSize: 10 }}
       />
 
+      {/* Extend plan */}
       <Modal
-        title={`Extend Pro: ${extendUser?.firmName ?? ""}`}
+        title={`Extend Pro: ${extendUser?.firm_name ?? ""}`}
         open={!!extendUser}
         onOk={handleExtend}
         onCancel={() => setExtendUser(null)}
         okText="Extend"
       >
-        <p>Number of days to add:</p>
+        <p>Number of days to add (1 to 365):</p>
         <InputNumber
           min={1}
-          max={3650}
+          max={365}
           value={days}
           onChange={(v) => setDays(v ?? 30)}
           style={{ width: "100%" }}
         />
       </Modal>
 
+      {/* Remove (block) with reason */}
       <Modal
-        title={`Reset PIN: ${pinUser?.firmName ?? ""}`}
-        open={!!pinUser}
-        onOk={handleResetPin}
+        title={`Remove account: ${blockUser?.firm_name ?? ""}`}
+        open={!!blockUser}
+        onOk={handleBlock}
         onCancel={() => {
-          setPinUser(null);
-          setNewPin("");
+          setBlockUser(null);
+          setBlockReason("");
         }}
-        okText="Reset PIN"
+        okText="Remove"
+        okButtonProps={{ danger: true }}
       >
-        <p>Confirm the person by phone first, then enter a new 6 digit PIN:</p>
+        <p>The user loses access at once. Enter a reason (3 to 255 characters):</p>
         <Input
-          maxLength={6}
-          value={newPin}
-          onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ""))}
-          placeholder="6 digit PIN"
+          maxLength={255}
+          value={blockReason}
+          onChange={(e) => setBlockReason(e.target.value)}
+          placeholder="Reason"
+        />
+      </Modal>
+
+      {/* Verification details */}
+      <Modal
+        title={`Verification: ${verifyUser?.firm_name ?? ""}`}
+        open={!!verifyUser}
+        onCancel={closeVerify}
+        width={560}
+        footer={[
+          <Button key="close" onClick={closeVerify}>
+            Close
+          </Button>,
+          ...(vr && vr.status === "pending"
+            ? [
+                <Button key="reject" danger onClick={() => setRejectOpen(true)}>
+                  Reject
+                </Button>,
+                <Button key="approve" type="primary" loading={busy} onClick={handleApprove}>
+                  Approve
+                </Button>,
+              ]
+            : []),
+        ]}
+      >
+        <Spin spinning={verifyQ.isLoading}>
+          {verifyQ.isError ? (
+            <Typography.Text type="danger">Could not load verification details.</Typography.Text>
+          ) : !vr && !verifyQ.isLoading ? (
+            <Typography.Text>This user has not submitted verification details.</Typography.Text>
+          ) : vr ? (
+            <Descriptions
+              column={1}
+              bordered
+              size="small"
+              items={[
+                { key: "gstin", label: "GSTIN", children: vr.gstin || "-" },
+                { key: "pan", label: "PAN", children: vr.pan },
+                { key: "address", label: "Address", children: vr.address },
+                { key: "pin", label: "Pin code", children: vr.pin_code },
+                {
+                  key: "status",
+                  label: "Status",
+                  children: (
+                    <Tag color={vr.status === "approved" ? "green" : vr.status === "pending" ? "orange" : "red"}>
+                      {vr.status.toUpperCase()}
+                    </Tag>
+                  ),
+                },
+                {
+                  key: "submitted",
+                  label: "Submitted",
+                  children: new Date(vr.submitted_at).toLocaleString(),
+                },
+                ...(vr.status === "rejected" && vr.rejection_reason
+                  ? [{ key: "reason", label: "Rejection reason", children: vr.rejection_reason }]
+                  : []),
+              ]}
+            />
+          ) : null}
+        </Spin>
+      </Modal>
+
+      {/* Reject verification reason */}
+      <Modal
+        title="Reject verification"
+        open={rejectOpen}
+        onOk={handleReject}
+        onCancel={() => {
+          setRejectOpen(false);
+          setRejectReason("");
+        }}
+        okText="Reject"
+        okButtonProps={{ danger: true }}
+        confirmLoading={busy}
+      >
+        <Input
+          maxLength={255}
+          value={rejectReason}
+          onChange={(e) => setRejectReason(e.target.value)}
+          placeholder="Reason (min 3 characters)"
         />
       </Modal>
     </div>

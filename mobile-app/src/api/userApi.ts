@@ -20,5 +20,6 @@ export async function userFetch<T = any>(
      if (res.status === 401 && data.code === 'LOGGED_IN_ELSEWHERE') {
       authEvents.onLoggedOut?.();
     }
+    if (!res.ok) throw new Error((data as any).error || (data as any).message || 'Something went wrong.');
   return data as T;
 }

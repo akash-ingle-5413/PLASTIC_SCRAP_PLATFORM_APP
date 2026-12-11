@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Modal,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -14,11 +15,19 @@ import { Ionicons } from '@expo/vector-icons';
 import { useUser } from '../../context/UserContext';
 import { userFetch } from '../../api/userApi';
 import { priceText, qtyText, timeAgo } from '../../utils/format';
+import OtherPostForm from '../../components/OtherPostForm';
 
 type PostStatus = 'active' | 'expired' | 'removed' | 'under_review';
 
 type MyOffer = {
   id: number;
+  category: 'plastic' | 'other';
+productName: string | null;
+productType: string | null;
+deliveryTerms: string;
+paymentTerms: string | null;
+qualityNotes: string | null;
+priceForEdit: number | null;
   offerType: 'sell' | 'buy';
   polymer: string;
   productForm: string;
@@ -35,6 +44,9 @@ type MyOffer = {
   views: number;
   contactTaps: number;
 };
+
+const otherPrice = (price: number | null, negotiable: boolean, unit: string) =>
+  negotiable ? 'Negotiable' : price === null ? '₹ ***' : `₹${price} / ${unit}`;
 
 const STATUS_LABEL: Record<PostStatus, string> = {
   active: 'ACTIVE',
@@ -53,6 +65,8 @@ export default function MyPostsScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<'ALL' | PostStatus>('ALL');
+  const [editing, setEditing] = useState<MyOffer | null>(null);
+  const [editOptions, setEditOptions] = useState<any>(null);
 
   const load = async () => {
     try {
@@ -96,27 +110,40 @@ export default function MyPostsScreen() {
     ]);
   };
 
-  const confirmDelete = (post: MyOffer) => {
-    Alert.alert(
-      'Remove Offer',
-      `Remove your ${post.offerType.toUpperCase()} offer for ${post.polymer} (${post.grade})?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Remove',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await userFetch(`/offers/${post.id}/remove`, token, { method: 'POST' });
-              load();
-            } catch (err: any) {
-              Alert.alert('Could Not Remove', err.message || 'Please try again.');
-            }
-          },
+  const openEdit = async (post: MyOffer) => {
+  try {
+    const opts = await userFetch<any>('/offers/options', token);
+    setEditOptions(opts);
+    setEditing(post);
+  } catch (err: any) {
+    Alert.alert('Error', err.message || 'Could not open the editor.');
+  }
+};
+
+const confirmDelete = (post: MyOffer) => {
+  const name =
+    post.category === 'other' ? post.productName : `${post.polymer} (${post.grade})`;
+  Alert.alert(
+    'Delete Offer',
+    `Delete your ${post.offerType.toUpperCase()} offer for ${name}? This cannot be undone.`,
+    [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            const d: any = await userFetch(`/offers/${post.id}`, token, { method: 'DELETE' });
+            if (d?.error) throw new Error(d.error);
+            load();
+          } catch (err: any) {
+            Alert.alert('Could Not Delete', err.message || 'Please try again.');
+          }
         },
-      ]
-    );
-  };
+      },
+    ]
+  );
+};
 
   return (
     <View style={styles.screen}>
@@ -221,15 +248,21 @@ export default function MyPostsScreen() {
 
                   <View style={styles.mainRow}>
                     <View style={styles.mainLeft}>
-                      <Text style={styles.polymer}>
-                        {post.polymer} {post.productForm}
-                      </Text>
-                      <Text style={styles.grade}>
-                        {post.grade} • {post.colour}
-                      </Text>
+                    <Text style={styles.polymer}>
+  {post.category === 'other' ? post.productName : `${post.polymer} ${post.productForm}`}
+</Text>
+<Text style={styles.grade}>
+  {post.category === 'other'
+    ? post.productType || 'Other product'
+    : `${post.grade} • ${post.colour}`}
+</Text>
                     </View>
                     <View style={styles.mainRight}>
-                      <Text style={styles.price}>{priceText(post.pricePerKg, post.negotiable)}</Text>
+                      <Text style={styles.price}>
+  {post.category === 'other'
+    ? otherPrice(post.pricePerKg, post.negotiable, post.unit)
+    : priceText(post.pricePerKg, post.negotiable)}
+</Text>
                       <Text style={styles.qty}>Qty: {qtyText(post.quantity, post.unit)}</Text>
                     </View>
                   </View>
@@ -255,9 +288,16 @@ export default function MyPostsScreen() {
                         </TouchableOpacity>
                       )}
 
+                      {post.category === 'other' && (
+  <TouchableOpacity style={styles.toggleBtn} onPress={() => openEdit(post)}>
+    <Ionicons name="create-outline" size={16} color={GREEN} />
+    <Text style={styles.toggleBtnText}>Edit</Text>
+  </TouchableOpacity>
+)}
+
                       <TouchableOpacity style={styles.deleteBtn} onPress={() => confirmDelete(post)}>
                         <Ionicons name="trash-outline" size={16} color="#D32F2F" />
-                        <Text style={styles.deleteBtnText}>Remove</Text>
+                        <Text style={styles.deleteBtnText}>Delete</Text>
                       </TouchableOpacity>
                     </View>
                   )}
@@ -267,6 +307,30 @@ export default function MyPostsScreen() {
           )}
         </ScrollView>
       )}
+      <Modal visible={!!editing} animationType="slide" onRequestClose={() => setEditing(null)}>
+  {editing && editOptions && (
+    <OtherPostForm
+      options={editOptions}
+      editId={editing.id}
+      onBack={() => setEditing(null)}
+      onSaved={load}
+      initial={{
+        offerType: editing.offerType.toUpperCase() as 'SELL' | 'BUY',
+        productName: editing.productName ?? '',
+        productType: editing.productType ?? '',
+        quantity: String(editing.quantity),
+        unit: editing.unit,
+        price: editing.priceForEdit === null ? '' : String(editing.priceForEdit),
+        negotiable: editing.negotiable,
+        deliveryTerms: editing.deliveryTerms,
+        city: editing.city,
+        state: editing.state,
+        paymentTerms: editing.paymentTerms ?? '',
+        notes: editing.qualityNotes ?? '',
+      }}
+    />
+  )}
+</Modal>
     </View>
   );
 }

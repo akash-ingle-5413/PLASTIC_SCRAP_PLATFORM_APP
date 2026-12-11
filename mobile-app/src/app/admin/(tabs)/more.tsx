@@ -19,6 +19,14 @@ export default function MoreScreen() {
         <Text style={styles.buttonText}>Ads</Text>
       </TouchableOpacity>
 
+            <TouchableOpacity style={styles.button} onPress={() => router.push('/admin/news' as any)}>
+        <Text style={styles.buttonText}>News</Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity style={styles.button} onPress={() => router.push('/admin/complaints' as any)}>
+  <Text style={styles.buttonText}>Complaints</Text>
+</TouchableOpacity>
+
       <TouchableOpacity style={styles.button} onPress={() => router.push('/admin/rates')}>
         <Text style={styles.buttonText}>Daily Rates</Text>
       </TouchableOpacity>

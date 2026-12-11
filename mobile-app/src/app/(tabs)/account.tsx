@@ -13,6 +13,14 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { API_BASE_URL, useUser } from '../../context/UserContext';
 
+type MyComplaint = {
+  id: number;
+  message: string;
+  status: 'open' | 'resolved';
+  adminReply: string | null;
+  createdAt: string;
+};
+
 export default function AccountScreen() {
   const {
     currentUser,
@@ -33,6 +41,10 @@ export default function AccountScreen() {
   const [address, setAddress] = useState('');
   const [pinCode, setPinCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const [complaints, setComplaints] = useState<MyComplaint[]>([]);
+  const [complaintText, setComplaintText] = useState('');
+  const [sendingComplaint, setSendingComplaint] = useState(false);
 
   const loadVerification = async () => {
     const token = (currentUser as any)?.token;
@@ -57,11 +69,26 @@ export default function AccountScreen() {
     }
   };
 
-  // Refresh the plan, Verified badge, and verification status from the server when this tab opens
+  const loadComplaints = async () => {
+    const token = (currentUser as any)?.token;
+    if (!token) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/complaints/mine`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (res.ok) setComplaints(data.complaints || []);
+    } catch {
+      // Keep UI usable if offline briefly
+    }
+  };
+
+  // Refresh the plan, Verified badge, verification status and complaints when this tab opens
   useFocusEffect(
     useCallback(() => {
       syncUserFromServer();
       loadVerification();
+      loadComplaints();
     }, [currentUser?.token])
   );
 
@@ -130,6 +157,43 @@ export default function AccountScreen() {
     }
   };
 
+  const handleSendComplaint = async () => {
+    if (sendingComplaint) return;
+    const token = (currentUser as any)?.token;
+    if (!token) {
+      Alert.alert('Session expired', 'Please log in again.');
+      return;
+    }
+    const clean = complaintText.trim();
+    if (clean.length < 10 || clean.length > 500) {
+      Alert.alert('Invalid complaint', 'Complaint must be 10 to 500 characters.');
+      return;
+    }
+    try {
+      setSendingComplaint(true);
+      const res = await fetch(`${API_BASE_URL}/complaints`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ message: clean }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        Alert.alert('Could not send', data.error || 'Please try again.');
+        return;
+      }
+      Alert.alert('Sent', data.message || 'Complaint sent.');
+      setComplaintText('');
+      await loadComplaints();
+    } catch (err: any) {
+      Alert.alert('Network error', err?.message || 'Could not reach backend.');
+    } finally {
+      setSendingComplaint(false);
+    }
+  };
+
   const handleLogout = () => {
     Alert.alert('Logout', 'Are you sure you want to log out of this device?', [
       { text: 'Cancel', style: 'cancel' },
@@ -182,14 +246,14 @@ export default function AccountScreen() {
         <Text style={styles.sectionDesc}>
           {isSubscriber
             ? 'You can see poster names, mobile numbers, and use the Call and WhatsApp buttons on offers from other subscribers.'
-            : 'Free users see offers with poster details hidden, and their own offers show without a name or number. Contact the CodeOne team to subscribe.'}
+            : 'Free users see offers with poster details hidden, and their own offers show without a name or number. Tap below to view plans and subscribe.'}
         </Text>
         <TouchableOpacity style={styles.planBtn} onPress={() => router.push('/plans')}>
           <Text style={styles.planBtnText}>View & Get Plans</Text>
         </TouchableOpacity>
       </View>
 
-            {/* My Ads */}
+      {/* My Ads */}
       <View style={styles.sectionCard}>
         <Text style={styles.sectionTitle}>My Ads</Text>
         <Text style={styles.sectionDesc}>
@@ -200,8 +264,45 @@ export default function AccountScreen() {
         </TouchableOpacity>
       </View>
 
+      {/* Complaints */}
+      <View style={styles.sectionCard}>
+        <Text style={styles.sectionTitle}>Complaint / Help</Text>
+        <Text style={styles.sectionDesc}>
+          Facing a problem? Write it here. Admin will reply and resolve it.
+        </Text>
+        <TextInput
+          style={[styles.input, styles.complaintInput]}
+          placeholder="Write your complaint (10 to 500 characters)"
+          multiline
+          maxLength={500}
+          value={complaintText}
+          onChangeText={setComplaintText}
+        />
+        <TouchableOpacity
+          style={[styles.submitBtn, sendingComplaint && { opacity: 0.7 }]}
+          disabled={sendingComplaint}
+          onPress={handleSendComplaint}
+        >
+          {sendingComplaint ? (
+            <ActivityIndicator color="#FFF" />
+          ) : (
+            <Text style={styles.submitBtnText}>Send Complaint</Text>
+          )}
+        </TouchableOpacity>
+
+        {complaints.slice(0, 5).map((c) => (
+          <View key={c.id} style={styles.complaintItem}>
+            <Text style={styles.complaintMsg}>{c.message}</Text>
+            {c.status === 'resolved' ? (
+              <Text style={styles.complaintReply}>Resolved. Admin: {c.adminReply}</Text>
+            ) : (
+              <Text style={styles.complaintWaiting}>Waiting for admin reply</Text>
+            )}
+          </View>
+        ))}
+      </View>
+
       {/* Verification */}
-      
       <View style={styles.sectionCard}>
         <Text style={styles.sectionTitle}>Business Verification</Text>
         <Text style={styles.sectionDesc}>
@@ -399,4 +500,14 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   logoutText: { color: '#D32F2F', fontSize: 15, fontWeight: '700' },
+  complaintInput: { minHeight: 80, textAlignVertical: 'top' },
+  complaintItem: {
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#E5E7EB',
+  },
+  complaintMsg: { fontSize: 13, color: '#111' },
+  complaintReply: { fontSize: 12, color: GREEN, fontWeight: '600', marginTop: 4 },
+  complaintWaiting: { fontSize: 12, color: '#B45309', fontWeight: '600', marginTop: 4 },
 });

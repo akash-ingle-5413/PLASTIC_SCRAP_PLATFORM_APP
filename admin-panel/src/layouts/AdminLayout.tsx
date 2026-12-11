@@ -2,14 +2,16 @@ import { Button, Layout, Menu, Typography } from "antd";
 import {
   DashboardOutlined,
   TeamOutlined,
+  KeyOutlined,
   ShoppingOutlined,
   WarningOutlined,
   LineChartOutlined,
   CrownOutlined,
   PictureOutlined,
-  UnorderedListOutlined,
+  ReadOutlined,
+  // UnorderedListOutlined,
   FileExcelOutlined,
-  AuditOutlined,
+  // AuditOutlined,
   LogoutOutlined,
 } from "@ant-design/icons";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
@@ -21,14 +23,16 @@ const { Sider, Header, Content } = Layout;
 const menuItems = [
   { key: "/", icon: <DashboardOutlined />, label: "Dashboard" },
   { key: "/subscribers", icon: <TeamOutlined />, label: "Subscribers" },
+    { key: "/pin-requests", icon: <KeyOutlined />, label: "PIN Requests" },
   { key: "/offers", icon: <ShoppingOutlined />, label: "Offers" },
   { key: "/complaints", icon: <WarningOutlined />, label: "Complaints" },
   { key: "/rates", icon: <LineChartOutlined />, label: "Daily Rates" },
   { key: "/plans", icon: <CrownOutlined />, label: "Plans" },
-  { key: "/banners", icon: <PictureOutlined />, label: "Banners" },
-  { key: "/lists", icon: <UnorderedListOutlined />, label: "Lists" },
+    { key: "/news", icon: <ReadOutlined />, label: "News" },
+  { key: "/banners", icon: <PictureOutlined />, label: "Ads" },
+  // { key: "/lists", icon: <UnorderedListOutlined />, label: "Lists" },
   { key: "/reports", icon: <FileExcelOutlined />, label: "Reports" },
-  { key: "/audit-log", icon: <AuditOutlined />, label: "Audit Log" },
+  // { key: "/audit-log", icon: <AuditOutlined />, label: "Audit Log" },
 ];
 
 export default function AdminLayout() {

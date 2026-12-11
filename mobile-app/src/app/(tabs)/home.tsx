@@ -16,6 +16,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useUser } from '../../context/UserContext';
 import { userFetch } from '../../api/userApi';
 import { priceText, qtyText, timeAgo } from '../../utils/format';
+import LatestNews from '../../components/LatestNews';
 
 type LatestOffer = {
   id: number;
@@ -205,10 +206,9 @@ export default function HomeScreen() {
         <View style={styles.upgradeCard}>
           <View style={styles.proCardLeft}>
             <Text style={styles.upgradeTitle}>Subscribe to unlock</Text>
-            <Text style={styles.upgradeSub}>
-              See who posted each offer and contact them directly. Contact the CodeOne team to
-              activate your plan.
-            </Text>
+           <Text style={styles.upgradeSub}>
+            See who posted each offer and contact them directly. Choose a plan to get started.
+          </Text>
           </View>
           <TouchableOpacity style={styles.upgradeActionBtn} onPress={() => router.push('/plans')}>
             <Text style={styles.upgradeActionText}>Get Plan</Text>
@@ -311,6 +311,8 @@ export default function HomeScreen() {
           <Text style={styles.quickBtnTextGreen}>Browse Offers</Text>
         </TouchableOpacity>
       </View>
+
+ <LatestNews /> 
 
       {/* Today's Rates */}
       <View style={styles.sectionHeader}>

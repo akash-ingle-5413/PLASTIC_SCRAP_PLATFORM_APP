@@ -14,6 +14,7 @@ import {
 import { useRouter } from 'expo-router';
 import { useUser } from '../../context/UserContext';
 import { userFetch } from '../../api/userApi';
+import OtherPostForm from '../../components/OtherPostForm';
 
 const OFFER_TYPES = ['SELL', 'BUY'] as const;
 type OfferType = (typeof OFFER_TYPES)[number];
@@ -100,6 +101,7 @@ export default function PostOfferScreen() {
   const [paymentTerms, setPaymentTerms] = useState('');
   const [notes, setNotes] = useState('');
   const [errors, setErrors] = useState<PostErrors>({});
+  const [mode, setMode] = useState<'choose' | 'plastic' | 'other'>('choose');
 
   // Load the dropdown lists and the user's offer limit
   useEffect(() => {
@@ -201,12 +203,38 @@ export default function PostOfferScreen() {
     );
   }
 
+    if (mode === 'choose') {
+    return (
+      <View style={[styles.flex, { padding: 20, paddingTop: 56 }]}>
+        <Text style={styles.title}>What do you want to post?</Text>
+        <Text style={styles.subtitle}>Zero commission • Buyers and sellers connect directly</Text>
+
+        <TouchableOpacity style={styles.chooseCard} onPress={() => setMode('plastic')}>
+          <Text style={styles.chooseTitle}>♻️  Plastic Scrap</Text>
+          <Text style={styles.chooseText}>Polymer, form, grade and colour details</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.chooseCard} onPress={() => setMode('other')}>
+          <Text style={styles.chooseTitle}>📦  Other Product</Text>
+          <Text style={styles.chooseText}>Iron, steel, copper, paper... any product</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  if (mode === 'other') {
+    return <OtherPostForm options={options} onBack={() => setMode('choose')} />;
+  }
+
   return (
     <KeyboardAvoidingView
       style={styles.flex}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+        <TouchableOpacity onPress={() => setMode('choose')}>
+          <Text style={styles.backText}>← Change product type</Text>
+        </TouchableOpacity>
         <Text style={styles.title}>Post Scrap Offer</Text>
         <Text style={styles.subtitle}>
           Zero commission • Buyers and sellers connect directly
@@ -436,4 +464,15 @@ const styles = StyleSheet.create({
     marginTop: 24,
   },
   submitBtnText: { color: '#FFF', fontSize: 16, fontWeight: '700' },
+    backText: { fontSize: 14, color: GREEN, fontWeight: '600', marginBottom: 10 },
+  chooseCard: {
+    borderWidth: 1.5,
+    borderColor: GREEN,
+    borderRadius: 12,
+    padding: 18,
+    marginTop: 14,
+    backgroundColor: '#F0FAF4',
+  },
+  chooseTitle: { fontSize: 18, fontWeight: '700', color: GREEN },
+  chooseText: { fontSize: 13, color: '#555', marginTop: 4 },
 });

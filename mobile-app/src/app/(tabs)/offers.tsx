@@ -462,6 +462,9 @@ type OfferType = 'sell' | 'buy';
 
 type ScrapOffer = {
   id: number;
+  category: 'plastic' | 'other';
+productName: string | null;
+productType: string | null;
   offerType: OfferType;
   polymer: string;
   productForm: string;
@@ -478,6 +481,9 @@ type ScrapOffer = {
   posterIsSubscriber: boolean;
   poster: { firmName: string; verified: boolean } | null;
 };
+
+const otherPrice = (price: number | null, negotiable: boolean, unit: string) =>
+  negotiable ? 'Negotiable' : price === null ? '₹ ***' : `₹${price} / ${unit}`;
 
 export default function OffersScreen() {
   const { currentUser } = useUser();
@@ -720,15 +726,21 @@ export default function OffersScreen() {
 
                 <View style={styles.mainRow}>
                   <View style={styles.mainLeft}>
-                    <Text style={styles.material}>
-                      {offer.polymer} {offer.productForm}
-                    </Text>
-                    <Text style={styles.grade}>
-                      {offer.grade} • {offer.colour}
-                    </Text>
+<Text style={styles.material}>
+  {offer.category === 'other' ? offer.productName : `${offer.polymer} ${offer.productForm}`}
+</Text>
+<Text style={styles.grade}>
+  {offer.category === 'other'
+    ? offer.productType || 'Other product'
+    : `${offer.grade} • ${offer.colour}`}
+</Text>
                   </View>
                   <View style={styles.mainRight}>
-                    <Text style={styles.price}>{priceText(offer.pricePerKg, offer.negotiable)}</Text>
+                    <Text style={styles.price}>
+  {offer.category === 'other'
+    ? otherPrice(offer.pricePerKg, offer.negotiable, offer.unit)
+    : priceText(offer.pricePerKg, offer.negotiable)}
+</Text>
                     <Text style={styles.qty}>Qty: {qtyText(offer.quantity, offer.unit)}</Text>
                   </View>
                 </View>
