@@ -66,6 +66,27 @@ setInterval(() => {
   deleteOldAuditLogs().catch((err) => console.error('Audit log cleanup failed:', err));
 }, 24 * 60 * 60 * 1000);
 
+// ===== NOTIFICATION CLEANUP (everything older than 15 days is deleted) =====
+async function deleteOldNotifications() {
+  // The read marks go first, because they point to the notifications (foreign key)
+  await db.query(
+    `DELETE nr FROM notification_reads nr
+     JOIN notifications n ON n.id = nr.notification_id
+     WHERE n.created_at < DATE_SUB(NOW(), INTERVAL 15 DAY)`
+  );
+  const [result] = await db.query<ResultSetHeader>(
+    'DELETE FROM notifications WHERE created_at < DATE_SUB(NOW(), INTERVAL 15 DAY)'
+  );
+  if (result.affectedRows) {
+    console.log(`Notification cleanup: removed ${result.affectedRows} old item(s)`);
+  }
+}
+
+deleteOldNotifications().catch((err) => console.error('Notification cleanup failed:', err));
+setInterval(() => {
+  deleteOldNotifications().catch((err) => console.error('Notification cleanup failed:', err));
+}, 24 * 60 * 60 * 1000);
+
 app.use(cors());
 app.use(express.json());
 
@@ -989,6 +1010,9 @@ if (category === 'plastic' || category === 'other') {
 
   const search = String(req.query.search ?? '').trim().slice(0, 50);
   if (search) {
+    where.push('(o.polymer LIKE ? OR o.grade LIKE ? OR o.city LIKE ? OR o.product_name LIKE ?)');
+    const like = `%${search}%`;
+    params.push(like, like, like, like);
   }
   for (const [key, col] of [
     ['polymer', 'o.polymer'],
@@ -4207,31 +4231,27 @@ async function deleteOldNews() {
   if (result?.affectedRows) console.log(`News cleanup: removed ${result.affectedRows} old item(s)`);
 }
 
-async function deleteOldNotifications() {
-  await pool.query(
-    `DELETE FROM notification_reads
-     WHERE notification_id IN (
-       SELECT id FROM (
-         SELECT id FROM notifications WHERE created_at < (NOW() - INTERVAL 3 DAY)
-       ) AS old_notifs
-     )`
-  );
-  const [result]: any = await pool.query(
-    'DELETE FROM notifications WHERE created_at < (NOW() - INTERVAL 3 DAY)'
-  );
-  if (result?.affectedRows) {
-    console.log(`Notifications cleanup: removed ${result.affectedRows} old item(s)`);
-  }
-}
+// async function deleteOldNotifications() {
+//   await pool.query(
+//     `DELETE FROM notification_reads
+//      WHERE notification_id IN (
+//        SELECT id FROM (
+//          SELECT id FROM notifications WHERE created_at < (NOW() - INTERVAL 3 DAY)
+//        ) AS old_notifs
+//      )`
+//   );
+//   const [result]: any = await pool.query(
+//     'DELETE FROM notifications WHERE created_at < (NOW() - INTERVAL 3 DAY)'
+//   );
+//   if (result?.affectedRows) {
+//     console.log(`Notifications cleanup: removed ${result.affectedRows} old item(s)`);
+//   }
+// }
 
 ensureNewsTable()
   .then(() => deleteOldNews())
   .catch((err) => console.error('News setup failed:', err));
-deleteOldNotifications().catch((err) => console.error('Notifications cleanup failed:', err));
-setInterval(() => {
-  deleteOldNews().catch((e) => console.error('News cleanup failed:', e));
-  deleteOldNotifications().catch((e) => console.error('Notifications cleanup failed:', e));
-}, 24 * 60 * 60 * 1000);
+setInterval(() => deleteOldNews().catch((e) => console.error('News cleanup failed:', e)), 24 * 60 * 60 * 1000);
 
 function mapNews(r: any) {
   return {
