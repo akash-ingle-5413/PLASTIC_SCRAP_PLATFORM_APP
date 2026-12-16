@@ -4,7 +4,7 @@ import {
   Alert,
   FlatList,
   KeyboardAvoidingView,
- Linking,
+  Linking,
   Modal,
   Platform,
   RefreshControl,
@@ -13,7 +13,6 @@ import {
   TextInput,
   TouchableOpacity,
   View,
-  
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { adminFetch } from '../../../api/adminApi';
@@ -41,6 +40,7 @@ export default function PinRequestsScreen() {
   const [selected, setSelected] = useState<PinRequest | null>(null);
   const [newPin, setNewPin] = useState('');
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
   const load = async () => {
     try {
@@ -97,8 +97,44 @@ export default function PinRequestsScreen() {
     }
   };
 
+  const performDelete = async (item: PinRequest) => {
+    if (deletingId !== null) return;
+    try {
+      setDeletingId(item.id);
+      await adminFetch(`/admin/pin-requests/${item.id}`, {
+        method: 'DELETE',
+      });
+      setRequests((prev) => prev.filter((r) => r.id !== item.id));
+      Alert.alert('Deleted', `PIN request #${item.id} has been deleted.`);
+    } catch (err: any) {
+      Alert.alert('Delete Failed', err.message || 'Could not delete the PIN request.');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const confirmDelete = (item: PinRequest) => {
+    const isOpen = item.status === 'open';
+    Alert.alert(
+      'Delete PIN Request',
+      isOpen
+        ? `This request for ${item.full_name} is still Open. Delete it anyway?`
+        : `Delete this handled PIN request for ${item.full_name}?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => performDelete(item),
+        },
+      ]
+    );
+  };
+
   const renderItem = ({ item }: { item: PinRequest }) => {
     const open = item.status === 'open';
+    const isDeleting = deletingId === item.id;
+
     return (
       <View style={styles.card}>
         <View style={styles.cardTop}>
@@ -117,19 +153,37 @@ export default function PinRequestsScreen() {
             Handled: {new Date(item.handled_at).toLocaleString()}
           </Text>
         )}
-               {open && (
-          <View style={styles.btnRow}>
-            <TouchableOpacity
-              style={[styles.button, styles.callBtn]}
-              onPress={() => Linking.openURL(`tel:${item.mobile}`)}
-            >
-              <Text style={[styles.buttonText, { color: GREEN }]}>Call</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.button} onPress={() => setSelected(item)}>
-              <Text style={styles.buttonText}>Reset PIN</Text>
-            </TouchableOpacity>
-          </View>
-        )}
+
+        <View style={styles.btnRow}>
+          {open && (
+            <>
+              <TouchableOpacity
+                style={[styles.button, styles.callBtn]}
+                onPress={() => Linking.openURL(`tel:${item.mobile}`)}
+              >
+                <Text style={[styles.buttonText, { color: GREEN }]}>Call</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.button, { marginRight: 10 }]}
+                onPress={() => setSelected(item)}
+              >
+                <Text style={styles.buttonText}>Reset PIN</Text>
+              </TouchableOpacity>
+            </>
+          )}
+
+          <TouchableOpacity
+            style={[styles.button, styles.deleteBtn, isDeleting && { opacity: 0.7 }]}
+            disabled={isDeleting}
+            onPress={() => confirmDelete(item)}
+          >
+            {isDeleting ? (
+              <ActivityIndicator size="small" color={RED} />
+            ) : (
+              <Text style={[styles.buttonText, { color: RED }]}>Delete</Text>
+            )}
+          </TouchableOpacity>
+        </View>
       </View>
     );
   };
@@ -206,6 +260,7 @@ export default function PinRequestsScreen() {
 }
 
 const GREEN = '#1B7F4B';
+const RED = '#C62828';
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#F6F8F7' },
@@ -221,7 +276,14 @@ const styles = StyleSheet.create({
   },
   cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   name: { fontSize: 16, fontWeight: '700', color: '#222' },
-  badge: { fontSize: 12, fontWeight: '700', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 12, overflow: 'hidden' },
+  badge: {
+    fontSize: 12,
+    fontWeight: '700',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
   badgeOpen: { backgroundColor: '#FFF3E0', color: '#E65100' },
   badgeDone: { backgroundColor: '#E8F5E9', color: GREEN },
   line: { fontSize: 14, color: '#444', marginTop: 4 },
@@ -235,8 +297,13 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   buttonText: { color: '#FFF', fontWeight: '700' },
-  cancel: { backgroundColor: '#E0E0E0', marginRight: 10, },
-    btnRow: { flexDirection: 'row' },
+  cancel: { backgroundColor: '#E0E0E0', marginRight: 10 },
+  deleteBtn: {
+    backgroundColor: '#FFF5F5',
+    borderWidth: 1,
+    borderColor: '#FFCDD2',
+  },
+  btnRow: { flexDirection: 'row' },
   callBtn: { backgroundColor: '#FFF', borderWidth: 1, borderColor: GREEN, marginRight: 10 },
   overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', padding: 24 },
   modal: { backgroundColor: '#FFF', borderRadius: 12, padding: 18 },

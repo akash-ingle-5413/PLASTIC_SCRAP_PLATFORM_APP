@@ -3382,6 +3382,44 @@ app.post('/api/admin/pin-requests/:id/reset', async (req: Request, res: Response
   }
 });
 
+// Admin: delete a PIN reset request (does not change the user's PIN or must_change_pin)
+app.delete('/api/admin/pin-requests/:id', async (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ message: 'Invalid PIN request id.' });
+    return;
+  }
+
+  try {
+    const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT r.id, r.status, u.firm_name, u.mobile
+       FROM pin_reset_requests r
+       JOIN users u ON u.id = r.user_id
+       WHERE r.id = ?
+       LIMIT 1`,
+      [id]
+    );
+    const found = rows[0];
+    if (!found) {
+      res.status(404).json({ message: 'PIN request not found.' });
+      return;
+    }
+
+    await db.query('DELETE FROM pin_reset_requests WHERE id = ?', [id]);
+
+    addAuditLog(
+      `Deleted PIN reset request #${id} (was ${found.status})`,
+      `${found.firm_name} (${found.mobile})`,
+      res.locals.admin.name
+    );
+
+    res.json({ message: 'PIN reset request deleted.' });
+  } catch (err) {
+    console.error('Delete PIN request failed:', err);
+    res.status(500).json({ message: 'Could not delete the PIN reset request.' });
+  }
+});
+
 // Admin: list subscribers (search + filter)
 app.get('/api/admin/subscribers', async (req: Request, res: Response) => {
   const search = String(req.query.search ?? '').trim().slice(0, 50);
