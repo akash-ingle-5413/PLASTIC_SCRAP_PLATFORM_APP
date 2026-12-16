@@ -265,7 +265,7 @@ export default function NewsAdminScreen() {
 
       {/* Post / Edit form */}
       <Modal visible={formOpen} animationType="slide" onRequestClose={() => setFormOpen(false)}>
-        <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+               <KeyboardAvoidingView style={styles.screen} behavior="padding">
           <View style={styles.header}>
             <TouchableOpacity onPress={() => setFormOpen(false)}>
               <Text style={styles.back}>Cancel</Text>
@@ -274,7 +274,10 @@ export default function NewsAdminScreen() {
             <View style={{ width: 50 }} />
           </View>
 
-          <ScrollView contentContainerStyle={{ padding: 16 }} keyboardShouldPersistTaps="handled">
+          <ScrollView
+            contentContainerStyle={{ padding: 16, paddingBottom: 120 }}
+            keyboardShouldPersistTaps="handled"
+          >
             <Text style={styles.label}>Title * (3 to 150 characters)</Text>
             <TextInput
               style={styles.input}

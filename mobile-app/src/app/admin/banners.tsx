@@ -424,7 +424,7 @@ export default function AdsAdminScreen() {
 
       {/* Approve popup */}
       <Modal visible={!!approveTarget} transparent animationType="fade" onRequestClose={() => setApproveTarget(null)}>
-        <View style={styles.overlay}>
+        <KeyboardAvoidingView style={styles.overlay} behavior="padding">
           <View style={styles.popup}>
             <Text style={styles.popupTitle}>Approve ad</Text>
             <Text style={styles.line}>{approveTarget?.product}</Text>
@@ -445,12 +445,12 @@ export default function AdsAdminScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Reject / Delete popup */}
       <Modal visible={!!reasonTarget} transparent animationType="fade" onRequestClose={() => setReasonTarget(null)}>
-        <KeyboardAvoidingView style={styles.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+                <KeyboardAvoidingView style={styles.overlay} behavior="padding">
           <View style={styles.popup}>
             <Text style={[styles.popupTitle, { color: '#C62828' }]}>
               {reasonTarget?.mode === 'reject' ? 'Reject ad' : 'Delete ad'}
@@ -481,7 +481,7 @@ export default function AdsAdminScreen() {
 
       {/* Admin's own ad form */}
       <Modal visible={formOpen} animationType="slide" onRequestClose={() => setFormOpen(false)}>
-        <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+               <KeyboardAvoidingView style={styles.screen} behavior="padding">
           <View style={styles.header}>
             <TouchableOpacity onPress={() => setFormOpen(false)}>
               <Text style={styles.back}>Cancel</Text>
@@ -490,7 +490,10 @@ export default function AdsAdminScreen() {
             <View style={{ width: 50 }} />
           </View>
 
-          <ScrollView contentContainerStyle={{ padding: 16 }} keyboardShouldPersistTaps="handled">
+          <ScrollView
+            contentContainerStyle={{ padding: 16, paddingBottom: 120 }}
+            keyboardShouldPersistTaps="handled"
+          >
             <Text style={styles.label}>Product</Text>
             <TextInput style={styles.input} value={fProduct} onChangeText={setFProduct} maxLength={60} placeholder="HDPE Regrind" />
 

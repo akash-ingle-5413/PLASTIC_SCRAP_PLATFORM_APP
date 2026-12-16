@@ -514,10 +514,7 @@ export default function PlansScreen() {
 
       {/* Add / Edit Plan Modal */}
       <Modal visible={formOpen} animationType="slide" onRequestClose={() => setFormOpen(false)}>
-        <KeyboardAvoidingView
-          style={styles.screen}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
+        <KeyboardAvoidingView style={styles.screen} behavior="padding">
           <View style={styles.header}>
             <TouchableOpacity onPress={() => setFormOpen(false)}>
               <Text style={styles.back}>Cancel</Text>
@@ -526,7 +523,10 @@ export default function PlansScreen() {
             <View style={{ width: 50 }} />
           </View>
 
-          <ScrollView contentContainerStyle={{ padding: 16 }} keyboardShouldPersistTaps="handled">
+          <ScrollView
+            contentContainerStyle={{ padding: 16, paddingBottom: 120 }}
+            keyboardShouldPersistTaps="handled"
+          >
             <Text style={styles.label}>Plan name</Text>
             <TextInput style={styles.input} value={name} onChangeText={setName} maxLength={40} />
 
@@ -647,10 +647,7 @@ export default function PlansScreen() {
         animationType="fade"
         onRequestClose={closeRejectModal}
       >
-        <KeyboardAvoidingView
-          style={styles.modalOverlay}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
+        <KeyboardAvoidingView style={styles.modalOverlay} behavior="padding">
           <View style={styles.rejectModalCard}>
             <Text style={styles.rejectModalTitle}>Reject plan request</Text>
             <Text style={styles.line}>

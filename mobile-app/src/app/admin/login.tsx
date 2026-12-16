@@ -48,7 +48,7 @@ export default function AdminLoginScreen() {
   return (
     <KeyboardAvoidingView
       style={styles.flex}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            behavior="padding"
     >
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <Text style={styles.title}>Admin Login</Text>
@@ -103,7 +103,7 @@ const GREEN = '#1B7F4B';
 
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: '#FFFFFF' },
-  container: { flexGrow: 1, justifyContent: 'center', padding: 24 },
+   container: { flexGrow: 1, justifyContent: 'center', padding: 24, paddingBottom: 120 },
   title: { fontSize: 26, fontWeight: '700', color: GREEN, textAlign: 'center' },
   subtitle: { fontSize: 14, color: '#666', textAlign: 'center', marginBottom: 20 },
   label: { fontSize: 14, fontWeight: '600', color: '#222', marginBottom: 6, marginTop: 14 },
