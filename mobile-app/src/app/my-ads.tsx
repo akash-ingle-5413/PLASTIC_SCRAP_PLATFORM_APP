@@ -223,7 +223,7 @@ export default function MyAdsScreen() {
       <Modal visible={formOpen} animationType="slide" onRequestClose={() => setFormOpen(false)}>
         <KeyboardAvoidingView
           style={styles.screen}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                    behavior="padding"
         >
           <View style={styles.header}>
             <TouchableOpacity onPress={() => setFormOpen(false)}>
@@ -233,7 +233,10 @@ export default function MyAdsScreen() {
             <View style={{ width: 50 }} />
           </View>
 
-          <ScrollView contentContainerStyle={{ padding: 16 }} keyboardShouldPersistTaps="handled">
+          <ScrollView
+            contentContainerStyle={{ padding: 16, paddingBottom: 120 }}
+            keyboardShouldPersistTaps="handled"
+          >
             <Text style={styles.label}>Product *</Text>
             <TextInput
               style={styles.input}

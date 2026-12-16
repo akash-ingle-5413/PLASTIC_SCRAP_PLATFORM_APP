@@ -87,8 +87,245 @@ setInterval(() => {
   deleteOldNotifications().catch((err) => console.error('Notification cleanup failed:', err));
 }, 24 * 60 * 60 * 1000);
 
+// ===== PLAN EXPIRY REMINDERS (10, 5, 3, 2, 1 days before, and once when ended) =====
+async function ensurePlanReminderTable() {
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS plan_reminders (
+      user_id INT NOT NULL,
+      expires_at DATETIME NOT NULL,
+      stage TINYINT NOT NULL,
+      sent_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (user_id, expires_at, stage)
+    )
+  `);
+}
+
+const REMINDER_DAYS = [10, 5, 3, 2, 1];
+
+async function sendPlanReminders() {
+  // Send only after 10 AM, so nobody gets a push at midnight
+  if (new Date().getHours() < 10) return;
+
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT u.id, u.plan_expires_at, p.name AS plan_name,
+            DATEDIFF(DATE(u.plan_expires_at), CURDATE()) AS days_left,
+            (u.plan_expires_at <= NOW()) AS ended
+     FROM users u
+     JOIN plans p ON p.id = u.plan_id
+     WHERE u.account_status = 'active'
+       AND u.plan_expires_at IS NOT NULL
+       AND u.plan_expires_at > DATE_SUB(NOW(), INTERVAL 3 DAY)
+       AND u.plan_expires_at <= DATE_ADD(NOW(), INTERVAL 11 DAY)`
+  );
+
+  for (const r of rows) {
+    const stage = r.ended ? 0 : REMINDER_DAYS.includes(Number(r.days_left)) ? Number(r.days_left) : null;
+    if (stage === null) continue;
+
+    // The table remembers who was told, so nobody gets the same reminder twice
+    const [ins] = await db.query<ResultSetHeader>(
+      'INSERT IGNORE INTO plan_reminders (user_id, expires_at, stage) VALUES (?, ?, ?)',
+      [r.id, r.plan_expires_at, stage]
+    );
+    if (ins.affectedRows === 0) continue;
+
+    const date = new Date(r.plan_expires_at).toLocaleDateString('en-IN', {
+      day: 'numeric', month: 'short', year: 'numeric',
+    });
+    const title = stage === 0 ? 'Plan ended' : 'Plan ending soon';
+    const body =
+      stage === 0
+        ? `Your "${r.plan_name}" plan has ended. You are now on the Free plan. Take a new plan to get your benefits back.`
+        : `Your "${r.plan_name}" plan ends on ${date}. Take a new plan to keep your benefits.`;
+
+    try {
+      await db.query(
+        "INSERT INTO notifications (user_id, type, title, body) VALUES (?, 'plan', ?, ?)",
+        [r.id, title, body]
+      );
+    } catch (notifyErr) {
+      console.error('Plan reminder notice failed:', notifyErr);
+    }
+    sendPushToUsers([r.id], title, body, { type: 'plan' });
+  }
+}
+
+ensurePlanReminderTable()
+  .then(sendPlanReminders)
+  .catch((err) => console.error('Plan reminder setup failed:', err));
+setInterval(() => {
+  sendPlanReminders().catch((err) => console.error('Plan reminder failed:', err));
+}, 60 * 60 * 1000);
+
 app.use(cors());
 app.use(express.json());
+
+type ExpoPushMsg = {
+  to: string;
+  title: string;
+  body: string;
+  data?: Record<string, unknown>;
+  sound?: 'default';
+};
+
+async function sendExpoPush(messages: ExpoPushMsg[]) {
+  if (!messages.length) return;
+  for (let i = 0; i < messages.length; i += 100) {
+    const batch = messages.slice(i, i + 100);
+    try {
+      const resp = await fetch('https://exp.host/--/api/v2/push/send', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(batch),
+      });
+      const json: any = await resp.json().catch(() => null);
+      const tickets = Array.isArray(json?.data) ? json.data : [];
+      const deadTokens: string[] = [];
+      tickets.forEach((t: any, idx: number) => {
+        if (t?.status === 'error' && t?.details?.error === 'DeviceNotRegistered') {
+          if (batch[idx]?.to) deadTokens.push(batch[idx].to);
+        }
+      });
+      if (deadTokens.length) {
+        await db.query('DELETE FROM push_tokens WHERE token IN (?)', [deadTokens]);
+      }
+    } catch (err) {
+      console.error('Expo push batch error:', err);
+    }
+  }
+}
+
+async function sendPushToUsers(
+  userIds: Array<number | string>,
+  title: string,
+  body: string,
+  data?: Record<string, unknown>
+) {
+  const ids = [...new Set(userIds.map((id) => Number(id)).filter((n) => Number.isInteger(n) && n > 0))];
+  if (!ids.length) return;
+  try {
+    const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT pt.user_id, pt.token
+       FROM push_tokens pt
+       JOIN users u ON u.id = pt.user_id
+       WHERE pt.user_id IN (?)
+         AND u.account_status = 'active'`,
+      [ids]
+    );
+    const msgs: ExpoPushMsg[] = (rows || [])
+      .map((r) => String(r.token || '').trim())
+      .filter((tok) => tok.startsWith('ExponentPushToken[') || tok.startsWith('ExpoPushToken['))
+      .map((to) => ({ to, title, body, data, sound: 'default' }));
+    await sendExpoPush(msgs);
+  } catch (err) {
+    console.error('sendPushToUsers error:', err);
+  }
+}
+
+async function sendPushToAllUsers(
+  title: string,
+  body: string,
+  data?: Record<string, unknown>
+) {
+  try {
+    const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT pt.token
+       FROM push_tokens pt
+       JOIN users u ON u.id = pt.user_id
+       WHERE u.account_status = 'active'`
+    );
+    const msgs: ExpoPushMsg[] = (rows || [])
+      .map((r) => String(r.token || '').trim())
+      .filter((tok) => tok.startsWith('ExponentPushToken[') || tok.startsWith('ExpoPushToken['))
+      .map((to) => ({ to, title, body, data, sound: 'default' }));
+    await sendExpoPush(msgs);
+  } catch (err) {
+    console.error('sendPushToAllUsers error:', err);
+  }
+}
+
+async function sendNewOfferPush(
+  posterId: number,
+  offerType: string,
+  productName: string,
+  city: string,
+  offerId: number
+) {
+  try {
+    const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT pt.token
+       FROM push_tokens pt
+       JOIN users u ON u.id = pt.user_id
+       JOIN plan_features pf
+         ON pf.feature_key = 'see_offers'
+        AND pf.enabled = 1
+        AND pf.plan_id = CASE
+              WHEN u.plan_id IS NOT NULL AND u.plan_expires_at > NOW() THEN u.plan_id
+              ELSE (SELECT id FROM plans WHERE is_free = 1 LIMIT 1)
+            END
+       WHERE u.account_status = 'active' AND u.id <> ?`,
+      [posterId]
+    );
+    const kind = offerType === 'buy' ? 'Buy' : 'Sell';
+    const msgs: ExpoPushMsg[] = (rows || [])
+      .map((r) => String(r.token || '').trim())
+      .filter((tok) => tok.startsWith('ExponentPushToken[') || tok.startsWith('ExpoPushToken['))
+      .map((to) => ({
+        to,
+        title: `New ${kind} offer`,
+        body: `${productName}, ${city}`,
+        data: { type: 'offer', offerId },
+        sound: 'default' as const,
+      }));
+    await sendExpoPush(msgs);
+  } catch (err) {
+    console.error('sendNewOfferPush error:', err);
+  }
+}
+
+app.post('/api/push-token', requireUser, async (req, res) => {
+  try {
+    const userId = Number(res.locals.userId);
+    const token = String(req.body?.token || '').trim();
+    const platform = String(req.body?.platform || 'android').trim().slice(0, 20) || 'android';
+
+    if (!userId) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+    if (!token.startsWith('ExponentPushToken[') && !token.startsWith('ExpoPushToken[')) {
+      return res.status(400).json({ error: 'Invalid Expo push token' });
+    }
+
+    await db.query(
+      `INSERT INTO push_tokens (user_id, token, platform)
+       VALUES (?, ?, ?)
+       ON DUPLICATE KEY UPDATE token = VALUES(token), platform = VALUES(platform), updated_at = CURRENT_TIMESTAMP`,
+      [userId, token, platform]
+    );
+
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('POST /api/push-token error:', err);
+    return res.status(500).json({ error: 'Failed to save push token' });
+  }
+});
+
+app.delete('/api/push-token', requireUser, async (req, res) => {
+  try {
+    const userId = Number(res.locals.userId);
+    if (!userId) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+    await db.query('DELETE FROM push_tokens WHERE user_id = ?', [userId]);
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('DELETE /api/push-token error:', err);
+    return res.status(500).json({ error: 'Failed to remove push token' });
+  }
+});
 
 const VERIFICATION_UPLOAD_DIR = path.resolve(process.cwd(), 'uploads/verification');
 fs.mkdirSync(VERIFICATION_UPLOAD_DIR, { recursive: true });
@@ -1163,6 +1400,7 @@ if (plan.features.post_offers !== true) {
         paymentTerms || null, qualityNotes || null, validDays,
       ]
     );
+    sendNewOfferPush(userId, offerType, polymer, city, result.insertId);
 
     res.status(201).json({
       message: 'Offer posted',
@@ -1448,6 +1686,8 @@ app.post('/api/offers/other', requireUser, async (req: Request, res: Response) =
         d.price, d.negotiable ? 1 : 0, d.deliveryTerms, d.paymentTerms, d.qualityNotes, validDays,
       ]
     );
+
+        sendNewOfferPush(userId, d.offerType, d.productName, d.city, result.insertId);
     res.status(201).json({
       message: 'Offer posted',
       id: result.insertId,
@@ -2776,6 +3016,7 @@ app.post('/api/admin/plan-requests/:id/approve', async (req: Request, res: Respo
     );
 
     await conn.commit();
+     sendPushToUsers([pr.user_id], 'Plan activated', `Your "${pr.plan_name}" plan for ${days} days has been approved and is now active.`, { type: 'plan' });
     addAuditLog(
       `Approved plan request #${pr.id} ("${pr.plan_name}", ${days} days)`,
       `${pr.firm_name} (${pr.mobile})`,
@@ -2838,6 +3079,7 @@ app.post('/api/admin/plan-requests/:id/reject', async (req: Request, res: Respon
     );
 
     await conn.commit();
+    sendPushToUsers([pr.user_id], 'Plan request rejected', `Your "${pr.plan_name}" plan request was rejected. Reason: ${reason}`, { type: 'plan' });
     addAuditLog(
       `Rejected plan request #${pr.id} (${reason})`,
       `${pr.firm_name} (${pr.mobile})`,
@@ -2948,6 +3190,7 @@ app.post('/api/admin/ads/:id/approve', async (req: Request, res: Response) => {
         "INSERT INTO notifications (user_id, type, title, body) VALUES (?, 'ad', 'Ad approved', ?)",
         [ad.user_id, `Your ad "${ad.product}" is now live on Home.`]
       );
+            sendPushToUsers([ad.user_id], 'Ad approved', `Your ad "${ad.product}" is now live on Home.`, { type: 'ad' });
     }
     addAuditLog(`Approved ad #${ad.id}`, `Ad "${ad.product}"`, res.locals.admin.name);
     res.json({ message: 'Ad approved and live.' });
@@ -2987,6 +3230,7 @@ app.post('/api/admin/ads/:id/reject', async (req: Request, res: Response) => {
         "INSERT INTO notifications (user_id, type, title, body) VALUES (?, 'ad', 'Ad rejected', ?)",
         [ad.user_id, `Your ad "${ad.product}" was rejected. Reason: ${reason}`]
       );
+            sendPushToUsers([ad.user_id], 'Ad rejected', `Your ad "${ad.product}" was rejected. Reason: ${reason}`, { type: 'ad' });
     }
     addAuditLog(`Rejected ad #${ad.id} (${reason})`, `Ad "${ad.product}"`, res.locals.admin.name);
     res.json({ message: 'Ad rejected.' });
@@ -3045,6 +3289,7 @@ app.post('/api/admin/ads/:id/delete', async (req: Request, res: Response) => {
         "INSERT INTO notifications (user_id, type, title, body) VALUES (?, 'ad', 'Ad removed', ?)",
         [ad.user_id, `Your ad "${ad.product}" was removed by admin. Reason: ${reason}`]
       );
+            sendPushToUsers([ad.user_id], 'Ad removed', `Your ad "${ad.product}" was removed by admin. Reason: ${reason}`, { type: 'ad' });
     }
     addAuditLog(`Deleted ad #${ad.id} (${reason})`, `Ad "${ad.product}"`, res.locals.admin.name);
     res.json({ message: 'Ad deleted.' });
@@ -3587,6 +3832,38 @@ app.put('/api/admin/rates/:id', async (req: Request, res: Response) => {
 });
 
 // Admin: delete a rate item
+// app.delete('/api/admin/rates/:id', async (req: Request, res: Response) => {
+//   const id = Number(req.params.id);
+//   if (!Number.isInteger(id) || id <= 0) {
+//     res.status(400).json({ message: 'Invalid rate item id.' });
+//     return;
+//   }
+
+//   try {
+//     const [rows] = await db.query<RowDataPacket[]>(
+//       'SELECT id, polymer, unit FROM rate_items WHERE id = ? LIMIT 1',
+//       [id]
+//     );
+//     const item = rows[0];
+//     if (!item) {
+//       res.status(404).json({ message: 'Rate row not found.' });
+//       return;
+//     }
+
+//     await db.query('DELETE FROM rate_items WHERE id = ?', [id]);
+//     addAuditLog(`Deleted rate item #${id} (${item.polymer})`, `${item.unit || 'kg'}`, res.locals.admin.name);
+//     res.json({ message: 'Rate item deleted.' });
+//   } catch (err: any) {
+//     if (err?.code === 'ER_ROW_IS_REFERENCED_2') {
+//       res.status(409).json({ message: 'Cannot delete rate item because rate history references it.' });
+//       return;
+//     }
+//     console.error('Delete rate item failed:', err);
+//     res.status(500).json({ message: 'Could not delete rate item.' });
+//   }
+// });
+
+// Admin: delete a rate item together with its rate history
 app.delete('/api/admin/rates/:id', async (req: Request, res: Response) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
@@ -3594,27 +3871,40 @@ app.delete('/api/admin/rates/:id', async (req: Request, res: Response) => {
     return;
   }
 
+  const conn = await db.getConnection();
   try {
-    const [rows] = await db.query<RowDataPacket[]>(
-      'SELECT id, polymer, unit FROM rate_items WHERE id = ? LIMIT 1',
+    await conn.beginTransaction();
+
+    const [rows] = await conn.query<RowDataPacket[]>(
+      'SELECT id, polymer, product_form, grade, unit FROM rate_items WHERE id = ? LIMIT 1 FOR UPDATE',
       [id]
     );
     const item = rows[0];
     if (!item) {
+      await conn.rollback();
       res.status(404).json({ message: 'Rate row not found.' });
       return;
     }
 
-    await db.query('DELETE FROM rate_items WHERE id = ?', [id]);
-    addAuditLog(`Deleted rate item #${id} (${item.polymer})`, `${item.unit || 'kg'}`, res.locals.admin.name);
+    await conn.query('DELETE FROM rate_history WHERE item_id = ?', [id]);
+    await conn.query('DELETE FROM rate_items WHERE id = ?', [id]);
+    await conn.commit();
+
+    const name = [item.polymer, item.product_form, item.grade]
+      .filter((p) => p && p !== '-')
+      .join(' - ');
+    addAuditLog(`Deleted rate item #${id} (${name})`, `${item.unit || 'kg'}`, res.locals.admin.name);
     res.json({ message: 'Rate item deleted.' });
   } catch (err: any) {
+    await conn.rollback();
     if (err?.code === 'ER_ROW_IS_REFERENCED_2') {
-      res.status(409).json({ message: 'Cannot delete rate item because rate history references it.' });
+      res.status(409).json({ message: 'Cannot delete this rate item because other data uses it.' });
       return;
     }
     console.error('Delete rate item failed:', err);
     res.status(500).json({ message: 'Could not delete rate item.' });
+  } finally {
+    conn.release();
   }
 });
 
@@ -3630,6 +3920,7 @@ app.post('/api/admin/rates/publish', async (req: Request, res: Response) => {
   for (const r of list) {
     const id = Number(r?.id);
     const text = String(r?.rate ?? '').trim();
+    if (text === '') continue; // rows with no rate are skipped
     if (!Number.isInteger(id) || !/^\d+(\.\d{1,2})?$/.test(text) || Number(text) <= 0) {
       res.status(400).json({ message: 'Every rate must be more than 0, with up to 2 decimals.' });
       return;
@@ -3639,6 +3930,9 @@ app.post('/api/admin/rates/publish', async (req: Request, res: Response) => {
 
   try {
     const result = await publishRates(entries, res.locals.admin.name);
+        if (result.changed > 0) {
+      sendPushToAllUsers("Today's rates updated", 'Scrap prices have changed. Tap to see the latest rates.', { type: 'rates' });
+    }
     res.json({ message: 'Rates published.', ...result });
   } catch (err) {
     console.error('Publish rates failed:', err);
@@ -3775,6 +4069,7 @@ app.post('/api/admin/verification/:requestId/approve', async (req: Request, res:
     );
 
     await conn.commit();
+        sendPushToUsers([vr.user_id], 'Verification approved', 'Your business documents are approved. Your Verified badge is now active.', { type: 'verification' });
     addAuditLog(
       `Approved verification request #${vr.id}`,
       `${vr.firm_name} (${vr.mobile})`,
@@ -3834,6 +4129,7 @@ app.post('/api/admin/verification/:requestId/reject', async (req: Request, res: 
     );
 
     await conn.commit();
+        sendPushToUsers([vr.user_id], 'Verification rejected', `Reason: ${reason}. You can update and submit your documents again.`, { type: 'verification' });
     addAuditLog(
       `Rejected verification request #${vr.id} (${reason})`,
       `${vr.firm_name} (${vr.mobile})`,
@@ -4124,7 +4420,7 @@ app.post('/api/admin/complaints/:id/resolve', async (req: Request, res: Response
     } catch (notifyErr) {
       console.error('Complaint notification failed:', notifyErr);
     }
-
+    sendPushToUsers([c.user_id], 'Complaint resolved', `Admin replied to your complaint: ${reply}`, { type: 'complaint' });
     addAuditLog(`Resolved complaint #${c.id}`, `${c.firm_name} (${c.mobile})`, res.locals.admin.name);
     res.json({ message: 'Complaint resolved.' });
   } catch (err) {
@@ -4171,7 +4467,7 @@ app.put('/api/admin/complaints/:id', async (req: Request, res: Response) => {
     } catch (notifyErr) {
       console.error('Complaint notification failed:', notifyErr);
     }
-
+        sendPushToUsers([c.user_id], 'Complaint reply updated', `Admin updated the reply to your complaint: ${reply}`, { type: 'complaint' });
     addAuditLog(`Edited reply of complaint #${c.id}`, `${c.firm_name} (${c.mobile})`, res.locals.admin.name);
     res.json({ message: 'Reply updated.' });
   } catch (err) {
@@ -4308,6 +4604,7 @@ app.post('/api/admin/news', async (req, res) => {
       'INSERT INTO news (title, body, category, source_name, link) VALUES (?, ?, ?, ?, ?)',
       [data.title, data.body, data.category, data.sourceName, data.link]
     );
+    sendPushToAllUsers('New news', data.title, { type: 'news' });
     res.json({ message: 'News posted.' });
   } catch (err) {
     console.error(err);

@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
   ScrollView,
   StyleSheet,
   Text,
@@ -202,7 +203,12 @@ export default function AccountScreen() {
   };
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.container}>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+    <ScrollView
+      style={styles.screen}
+      contentContainerStyle={styles.container}
+      keyboardShouldPersistTaps="handled"
+    >
       <Text style={styles.pageTitle}>Account</Text>
 
       {/* Profile Summary Card */}
@@ -384,6 +390,7 @@ export default function AccountScreen() {
         <Text style={styles.logoutText}>Logout</Text>
       </TouchableOpacity>
     </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -391,7 +398,7 @@ const GREEN = '#1B7F4B';
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#F6F8F7' },
-  container: { padding: 18, paddingTop: 48, paddingBottom: 36 },
+    container: { padding: 18, paddingTop: 48, paddingBottom: 120 },
   pageTitle: { fontSize: 22, fontWeight: '700', color: '#111', marginBottom: 14 },
   profileCard: {
     flexDirection: 'row',

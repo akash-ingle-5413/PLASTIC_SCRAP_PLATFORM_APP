@@ -1,17 +1,22 @@
 import { useEffect, useState } from "react";
-import { Button, Card, Input, Space, Switch, Table, Tag, Typography, message } from "antd";
+import {
+  Button, Card, Form, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Typography, message,
+} from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { ReloadOutlined, SaveOutlined } from "@ant-design/icons";
+import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   fetchAdminRates,
   publishAdminRates,
   toggleRateFreeAccess,
+  createRateItem,
+  updateRateItem,
+  deleteRateItem,
   type RateItem,
 } from "../../api/rates.api";
 
 function getRateName(item: RateItem): string {
-  const parts = [item.polymer, item.product_form, item.grade].filter(Boolean);
+const parts = [item.polymer, item.product_form, item.grade].filter((p) => p && p !== "-");
   if (parts.length > 0) return parts.join(" - ");
   return item.name || item.item_name || item.title || `Item #${item.id}`;
 }
@@ -27,12 +32,19 @@ function getPrevRateValue(item: RateItem): string {
 }
 
 function isFreeShown(item: RateItem): boolean {
+  const errText = (err: any) =>
+  err?.response?.data?.message || err?.response?.data?.error || "Action failed.";
   return item.show_to_free === true || item.show_to_free === 1;
 }
 
 export default function RatesPage() {
   const queryClient = useQueryClient();
   const [draftRates, setDraftRates] = useState<Record<number, string>>({});
+  const [form] = Form.useForm();
+const [modalOpen, setModalOpen] = useState(false);
+const [editing, setEditing] = useState<RateItem | null>(null);
+const [saving, setSaving] = useState(false);
+const lockName = !!editing && editing.category !== "other";
 
   const { data: rates = [], isLoading, refetch } = useQuery({
     queryKey: ["admin-rates"],
@@ -83,6 +95,58 @@ export default function RatesPage() {
       message.error(msg);
     },
   });
+  
+ const openAdd = () => {
+  setEditing(null);
+  form.resetFields();
+  form.setFieldsValue({ unit: "kg", showToFree: false });
+  setModalOpen(true);
+};
+
+const openEdit = (row: RateItem) => {
+  setEditing(row);
+  form.setFieldsValue({
+    name: row.category === "other" ? row.polymer : getRateName(row),
+    unit: row.unit || "kg",
+    rate: getCurrentRateValue(row),
+    showToFree: isFreeShown(row),
+  });
+  setModalOpen(true);
+};
+
+const handleSave = async () => {
+  try {
+    const v = await form.validateFields();
+    setSaving(true);
+    const payload = {
+      name: String(v.name ?? "").trim(),
+      unit: v.unit,
+      rate: String(v.rate ?? "").trim(),
+      showToFree: !!v.showToFree,
+    };
+    const res = editing
+      ? await updateRateItem(editing.id, payload)
+      : await createRateItem(payload);
+    message.success(res?.message || "Saved.");
+    setModalOpen(false);
+    queryClient.invalidateQueries({ queryKey: ["admin-rates"] });
+  } catch (err: any) {
+    if (err?.errorFields) return;
+    message.error(errText(err));
+  } finally {
+    setSaving(false);
+  }
+};
+
+const handleDelete = async (row: RateItem) => {
+  try {
+    const res = await deleteRateItem(row.id);
+    message.success(res?.message || "Deleted.");
+    queryClient.invalidateQueries({ queryKey: ["admin-rates"] });
+  } catch (err) {
+    message.error(errText(err));
+  }
+};
 
   const columns: ColumnsType<RateItem> = [
     {
@@ -141,6 +205,30 @@ export default function RatesPage() {
         />
       ),
     },
+
+        {
+      title: "Actions",
+      key: "actions",
+      width: 190,
+      render: (_, row) => (
+        <Space>
+          <Button size="small" icon={<EditOutlined />} onClick={() => openEdit(row)}>
+            Edit
+          </Button>
+          <Popconfirm
+            title="Delete this rate?"
+            description="Its rate history will be deleted too."
+            okText="Delete"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => handleDelete(row)}
+          >
+            <Button size="small" danger icon={<DeleteOutlined />}>
+              Delete
+            </Button>
+          </Popconfirm>
+        </Space>
+      ),
+    },
   ];
 
   return (
@@ -148,6 +236,9 @@ export default function RatesPage() {
       title="Daily Rates"
       extra={
         <Space>
+        <Button icon={<PlusOutlined />} onClick={openAdd}>
+  Add Product
+</Button>
           <Button icon={<ReloadOutlined />} onClick={() => refetch()} loading={isLoading}>
             Refresh
           </Button>
@@ -171,6 +262,50 @@ export default function RatesPage() {
         pagination={false}
         size="middle"
       />
+
+            <Modal
+        title={editing ? "Edit rate item" : "Add product rate"}
+        open={modalOpen}
+        onOk={handleSave}
+        onCancel={() => setModalOpen(false)}
+        okText="Save"
+        confirmLoading={saving}
+        forceRender
+      >
+        <Form form={form} layout="vertical">
+          <Form.Item
+            label="Product name"
+            name="name"
+            rules={
+              lockName
+                ? []
+                : [
+                    { required: true, message: "Enter the product name" },
+                    { min: 2, max: 30, message: "2 to 30 characters" },
+                  ]
+            }
+            extra={lockName ? "The name of a plastic item cannot be changed." : undefined}
+          >
+            <Input disabled={lockName} placeholder="e.g., Iron scrap" />
+          </Form.Item>
+          <Form.Item label="Unit" name="unit">
+            <Select
+              disabled={lockName}
+              options={[
+                { value: "kg", label: "kg" },
+                { value: "tonne", label: "tonne" },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item label="Rate (optional)" name="rate">
+            <Input placeholder="e.g., 45.50" />
+          </Form.Item>
+          <Form.Item label="Show to Free users" name="showToFree" valuePropName="checked">
+            <Switch />
+          </Form.Item>
+        </Form>
+      </Modal>
+
     </Card>
   );
 }

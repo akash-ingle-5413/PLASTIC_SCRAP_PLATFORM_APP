@@ -2,6 +2,8 @@ import { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -69,7 +71,11 @@ export default function LoginScreen() {
   };
 
   return (
-    <View style={styles.screen}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: '#F6F8F7' }} behavior="padding">
+    <ScrollView
+      contentContainerStyle={styles.screen}
+      keyboardShouldPersistTaps="handled"
+    >
       <Text style={styles.title}>Plastic Scrap Login</Text>
       <Text style={styles.subtitle}>Sign in with your mobile number and 6-digit PIN</Text>
 
@@ -123,14 +129,15 @@ export default function LoginScreen() {
         <Text style={styles.linkText}>Admin login</Text>
       </TouchableOpacity>
       
-    </View>
+        </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
 const GREEN = '#1B7F4B';
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F6F8F7', padding: 20, justifyContent: 'center' },
+  screen: { flexGrow: 1, backgroundColor: '#F6F8F7', padding: 20, justifyContent: 'center' },
   title: { fontSize: 24, fontWeight: '700', color: GREEN, marginBottom: 6 },
   subtitle: { fontSize: 13, color: '#555', marginBottom: 20 },
   label: { fontSize: 13, fontWeight: '600', color: '#222', marginBottom: 6 },

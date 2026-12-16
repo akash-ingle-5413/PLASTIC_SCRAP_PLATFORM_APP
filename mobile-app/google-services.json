@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "288115404553",
+    "project_id": "plastic-scrap-platform",
+    "storage_bucket": "plastic-scrap-platform.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:288115404553:android:374f605551228a9cff2dd8",
+        "android_client_info": {
+          "package_name": "com.codeone.plasticscrap"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAgcJ2heTiapAEUU36w7Iz0K33FmWHBXAw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

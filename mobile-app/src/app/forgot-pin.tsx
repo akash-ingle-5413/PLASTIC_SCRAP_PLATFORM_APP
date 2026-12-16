@@ -273,7 +273,7 @@ export default function ForgotPinScreen() {
   return (
     <KeyboardAvoidingView
       style={styles.flex}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+           behavior="padding"
     >
       <ScrollView
         contentContainerStyle={styles.container}
@@ -508,7 +508,7 @@ const GREEN = '#1B7F4B';
 
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: '#FFFFFF' },
-  container: { flexGrow: 1, justifyContent: 'center', padding: 24 },
+   container: { flexGrow: 1, justifyContent: 'center', padding: 24, paddingBottom: 100 },
   title: { fontSize: 26, fontWeight: '700', color: GREEN, textAlign: 'center' },
   subtitle: {
     fontSize: 14,

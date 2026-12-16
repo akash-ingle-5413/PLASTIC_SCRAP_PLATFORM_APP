@@ -229,7 +229,7 @@ export default function PostOfferScreen() {
   return (
     <KeyboardAvoidingView
       style={styles.flex}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            behavior="padding"
     >
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <TouchableOpacity onPress={() => setMode('choose')}>
@@ -390,7 +390,7 @@ const GREEN = '#1B7F4B';
 
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: '#FFFFFF' },
-  container: { flexGrow: 1, padding: 20, paddingTop: 48, paddingBottom: 36 },
+    container: { flexGrow: 1, padding: 20, paddingTop: 48, paddingBottom: 120 },
   title: { fontSize: 24, fontWeight: '700', color: GREEN },
   subtitle: { fontSize: 13, color: '#666', marginTop: 4, marginBottom: 16 },
   infoBox: {

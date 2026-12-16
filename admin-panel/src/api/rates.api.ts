@@ -49,3 +49,25 @@ export async function toggleRateFreeAccess(id: number, show: boolean) {
   const res = await api.post(`/admin/rates/${id}/free`, { show });
   return res.data;
 }
+
+export interface RatePayload {
+  name: string;
+  unit: "kg" | "tonne";
+  rate: string;
+  showToFree: boolean;
+}
+
+export async function createRateItem(payload: RatePayload) {
+  const res = await api.post("/admin/rates", payload);
+  return res.data;
+}
+
+export async function updateRateItem(id: number, payload: Partial<RatePayload>) {
+  const res = await api.put(`/admin/rates/${id}`, payload);
+  return res.data;
+}
+
+export async function deleteRateItem(id: number) {
+  const res = await api.delete(`/admin/rates/${id}`);
+  return res.data;
+}

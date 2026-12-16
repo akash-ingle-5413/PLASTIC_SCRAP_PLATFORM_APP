@@ -1,11 +1,25 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import { Platform } from 'react-native';
 import { router } from 'expo-router';
+import * as Device from 'expo-device';
+import * as Notifications from 'expo-notifications';
+import Constants from 'expo-constants';
+
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowAlert: true,
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+    shouldShowBanner: true,
+    shouldShowList: true,
+  }),
+});
 
 // Replace with your PC's Wi-Fi IPv4 (from `ipconfig`) when testing on a physical phone,
 // e.g. 'http://192.168.1.42:4000/api', or 'http://10.0.2.2:4000/api' on Android Emulator.
 // export const API_BASE_URL = 'http://192.168.1.38:4000/api';
 // export const API_BASE_URL = 'http://192.168.1.41:4000/api';
-export const API_BASE_URL = 'http://192.168.1.38:4000/api';
+export const API_BASE_URL = 'http://192.168.1.36:4000/api';
 // Lets userApi.ts log the user out when the server says "opened on another phone"
 export const authEvents: { onLoggedOut: (() => void) | null } = { onLoggedOut: null };
 export interface ActiveUser {
@@ -43,6 +57,79 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   const [manualSubscriberOverride, setManualSubscriberOverride] = useState<boolean | null>(null);
   const [manualVerifiedOverride, setManualVerifiedOverride] = useState<boolean | null>(null);
 
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+
+    Notifications.setNotificationChannelAsync('default', {
+      name: 'Default',
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 250, 250, 250],
+      lightColor: '#1B7F4B',
+    }).catch((err) => console.log('Notification channel error:', err));
+
+    const sub = Notifications.addNotificationResponseReceivedListener(() => {
+      if (currentUser?.token) {
+        router.push('/notifications' as any);
+      }
+    });
+
+    return () => sub.remove();
+  }, [currentUser?.token]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !currentUser?.token) return;
+
+    let cancelled = false;
+
+    (async () => {
+      try {
+        if (!Device.isDevice) {
+          console.log('Push notifications require a physical Android device.');
+          return;
+        }
+
+        const { status: existingStatus } = await Notifications.getPermissionsAsync();
+        let finalStatus = existingStatus;
+        if (existingStatus !== 'granted') {
+          const { status } = await Notifications.requestPermissionsAsync();
+          finalStatus = status;
+        }
+        if (finalStatus !== 'granted') {
+          console.log('Push notification permission not granted.');
+          return;
+        }
+
+        const projectId =
+          Constants.expoConfig?.extra?.eas?.projectId ??
+          Constants.easConfig?.projectId ??
+          'd4641611-89f1-45f9-965b-32918267b93f';
+
+        const tokenData = await Notifications.getExpoPushTokenAsync({ projectId });
+        if (cancelled) return;
+
+        console.log('EXPO PUSH TOKEN:', tokenData.data);
+
+        await fetch(`${API_BASE_URL}/push-token`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${currentUser.token}`,
+          },
+          body: JSON.stringify({
+            token: tokenData.data,
+            platform: 'android',
+          }),
+        });
+      } catch (err) {
+        console.log('Push token registration error:', err);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.id, currentUser?.token]);
+
   const setCurrentUser = (user: ActiveUser | null) => {
     setCurrentUserState(user);
     setManualSubscriberOverride(null);
@@ -68,6 +155,13 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logoutUser = () => {
+    const tokenToClear = currentUser?.token;
+    if (tokenToClear) {
+      fetch(`${API_BASE_URL}/push-token`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${tokenToClear}` },
+      }).catch(() => {});
+    }
     setCurrentUserState(null);
     setManualSubscriberOverride(null);
     setManualVerifiedOverride(null);
