@@ -2,17 +2,17 @@ import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Modal,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+// @ts-ignore - this library has no TypeScript types
+import RazorpayCheckout from 'react-native-razorpay';
 import { userFetch } from '../api/userApi';
 import { useUser } from '../context/UserContext';
 
@@ -53,20 +53,29 @@ type PlansPayload = {
   plans: PlanItem[];
 };
 
-const FEATURE_LABELS: Record<string, string> = {
-  see_offers: 'Browse marketplace offers',
-  post_offers: 'Post scrap offers',
-  see_contact_details: 'View buyer/seller contact details',
-  see_live_rates: 'View live plastic rates',
-  see_rate_history: 'View historical rate trends',
-  featured_offers: 'Priority / featured offer placement',
+type OrderPayload = {
+  orderId: string;
+  amount: number;
+  currency: string;
+  keyId: string;
+  planName: string;
+  prefill: { name: string; contact: string; email: string };
 };
 
-const METHODS = [
-  { id: 'FAKE_RAZORPAY_UPI', label: 'UPI (Test)' },
-  { id: 'FAKE_RAZORPAY_CARD', label: 'Card (Test)' },
-  { id: 'FAKE_RAZORPAY_NETBANKING', label: 'Netbanking (Test)' },
-] as const;
+// Same keys as the backend PLAN_FEATURES list
+const FEATURE_LABELS: Record<string, string> = {
+  see_offers: 'See the offers list',
+  post_offers: 'Post offers',
+  see_price: 'See offer prices',
+  see_poster_name: "See the poster's name and firm",
+  see_poster_phone: "See the poster's mobile number",
+  call_button: 'Call button',
+  whatsapp_button: 'WhatsApp button',
+  see_verified_badge: 'See Verified badges',
+  see_all_rates: 'See all daily rates',
+  rate_history: '30 day rate history',
+  run_ad: 'Run an ad on Home',
+};
 
 export default function UserPlansScreen() {
   const router = useRouter();
@@ -76,12 +85,7 @@ export default function UserPlansScreen() {
   const [data, setData] = useState<PlansPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-
-  // Fake Razorpay checkout modal state
-  const [selectedPlan, setSelectedPlan] = useState<PlanItem | null>(null);
-  const [method, setMethod] = useState<(typeof METHODS)[number]['id']>('FAKE_RAZORPAY_UPI');
-  const [upiOrRef, setUpiOrRef] = useState('');
-  const [submitting, setSubmitting] = useState(false);
+  const [payingPlanId, setPayingPlanId] = useState<number | null>(null);
 
   const loadPlans = async () => {
     try {
@@ -103,59 +107,82 @@ export default function UserPlansScreen() {
 
   const hasPendingRequest = data?.latestRequest?.status === 'pending';
 
-  const openFakeRazorpay = (plan: PlanItem) => {
+  const startPayment = async (plan: PlanItem) => {
+    if (payingPlanId !== null) return;
     if (plan.isFree) {
       Alert.alert('Free Plan', 'You already have access to the Free plan by default.');
       return;
     }
     if (hasPendingRequest) {
       Alert.alert(
-        'Request Pending Approval',
-        'You already have a plan request waiting for admin approval (up to 1 day).'
+        'Request Pending',
+        'You already have a plan request waiting for admin approval.'
       );
       return;
     }
-    setSelectedPlan(plan);
-    setMethod('FAKE_RAZORPAY_UPI');
-    setUpiOrRef('');
-  };
 
-  const closeFakeRazorpay = () => {
-    if (submitting) return;
-    setSelectedPlan(null);
-    setUpiOrRef('');
-  };
-
-  const confirmFakePayment = async () => {
-    if (!selectedPlan || submitting) return;
-    const trimmed = upiOrRef.trim();
-    const safeRef =
-      trimmed && /^[A-Za-z0-9@._-]{4,50}$/.test(trimmed)
-        ? trimmed.replace(/[^A-Za-z0-9_-]/g, '_')
-        : `pay_fake_${Date.now()}`;
+    setPayingPlanId(plan.id);
+    let paid: {
+      razorpay_payment_id: string;
+      razorpay_order_id: string;
+      razorpay_signature: string;
+    } | null = null;
 
     try {
-      setSubmitting(true);
-      const res = await userFetch<{ message?: string }>('/plan-requests', token, {
+      // 1. Ask our backend for an order (price comes from the server)
+      const order = await userFetch<OrderPayload>('/payments/create-order', token, {
+        method: 'POST',
+        body: JSON.stringify({ planId: plan.id }),
+      });
+
+      // 2. Open the Razorpay payment screen
+      try {
+        paid = await RazorpayCheckout.open({
+          key: order.keyId,
+          order_id: order.orderId,
+          amount: order.amount, // in paise
+          currency: order.currency,
+          name: 'Plastic Scrap Platform',
+          description: `${order.planName} plan`,
+          prefill: order.prefill,
+          theme: { color: GREEN },
+        });
+      } catch (e: any) {
+        let reason = 'Payment was not completed.';
+        try {
+          const parsed = JSON.parse(e?.description);
+          reason = parsed?.error?.description || reason;
+        } catch {
+          if (typeof e?.description === 'string' && e.description) reason = e.description;
+        }
+        Alert.alert('Payment Not Completed', reason);
+        return;
+      }
+
+      // 3. Send the proof to our backend. It checks the signature and activates the plan.
+      const res = await userFetch<{ message?: string }>('/payments/verify', token, {
         method: 'POST',
         body: JSON.stringify({
-          planId: selectedPlan.id,
-          paymentMethod: method,
-          paymentRef: safeRef,
+          razorpay_order_id: paid!.razorpay_order_id,
+          razorpay_payment_id: paid!.razorpay_payment_id,
+          razorpay_signature: paid!.razorpay_signature,
         }),
       });
-      setSelectedPlan(null);
-      setUpiOrRef('');
+
       await Promise.all([loadPlans(), syncUserFromServer()]);
-      Alert.alert(
-        'Pending Admin Approval',
-        res.message ||
-          'Fake payment completed. Your plan request is pending admin approval (up to 1 day) before activation.'
-      );
+      Alert.alert('Plan Activated', res.message || 'Payment successful. Your plan is now active.');
     } catch (err: any) {
-      Alert.alert('Request Failed', err.message || 'Could not submit your plan request.');
+      if (paid) {
+        // Money was taken but we could not confirm it (for example, a network drop)
+        Alert.alert(
+          'Confirming Payment',
+          'Your payment went through, but we could not confirm it yet. Your plan will activate shortly. Pull down to refresh, or contact support if it does not.'
+        );
+      } else {
+        Alert.alert('Could Not Start Payment', err.message || 'Please try again.');
+      }
     } finally {
-      setSubmitting(false);
+      setPayingPlanId(null);
     }
   };
 
@@ -187,6 +214,7 @@ export default function UserPlansScreen() {
             onRefresh={() => {
               setRefreshing(true);
               loadPlans();
+              syncUserFromServer();
             }}
           />
         }
@@ -196,7 +224,7 @@ export default function UserPlansScreen() {
           <Text style={styles.currentLabel}>Current Active Plan</Text>
           <Text style={styles.currentPlanName}>{data?.currentPlanName || 'Free'}</Text>
           <Text style={styles.currentHint}>
-            Paid plan requests stay pending for up to 1 day until Admin approves them.
+            Pay securely with UPI, card or netbanking. Your plan activates right after payment.
           </Text>
         </View>
 
@@ -217,7 +245,7 @@ export default function UserPlansScreen() {
                 {latest.status === 'pending'
                   ? 'Plan Request Pending Admin Approval'
                   : latest.status === 'approved'
-                  ? 'Last Plan Request Approved'
+                  ? 'Last Plan Purchase Successful'
                   : 'Last Plan Request Rejected'}
               </Text>
               <Text style={styles.statusBadge}>{latest.status.toUpperCase()}</Text>
@@ -229,12 +257,6 @@ export default function UserPlansScreen() {
             <Text style={styles.statusMeta}>
               Ref: {latest.payment_ref} ({latest.payment_method})
             </Text>
-            {latest.status === 'pending' && (
-              <Text style={styles.statusMeta}>
-                Under admin review (1-day window until{' '}
-                {new Date(latest.review_expires_at).toLocaleString()}). Plan activates once approved.
-              </Text>
-            )}
             {latest.status === 'rejected' && latest.review_note && (
               <Text style={styles.statusRejectNote}>Reason: {latest.review_note}</Text>
             )}
@@ -244,11 +266,11 @@ export default function UserPlansScreen() {
         {/* Available Plans */}
         {(data?.plans ?? []).map((plan) => {
           const isCurrent =
-            !plan.isFree &&
-            data?.currentPlanName?.toLowerCase() === plan.name.toLowerCase();
+            !plan.isFree && data?.currentPlanName?.toLowerCase() === plan.name.toLowerCase();
           const enabledList = Object.entries(plan.features || {})
             .filter(([, on]) => !!on)
             .map(([key]) => FEATURE_LABELS[key] || key);
+          const busy = payingPlanId === plan.id;
 
           return (
             <View key={plan.id} style={styles.planCard}>
@@ -285,92 +307,26 @@ export default function UserPlansScreen() {
                 <TouchableOpacity
                   style={[
                     styles.getPlanBtn,
-                    hasPendingRequest && styles.getPlanBtnDisabled,
+                    (hasPendingRequest || payingPlanId !== null) && styles.getPlanBtnDisabled,
                   ]}
-                  disabled={hasPendingRequest}
-                  onPress={() => openFakeRazorpay(plan)}
+                  disabled={hasPendingRequest || payingPlanId !== null}
+                  onPress={() => startPayment(plan)}
                 >
-                  <Text style={styles.getPlanBtnText}>
-                    {hasPendingRequest
-                      ? 'Pending Admin Approval'
-                      : `Get ${plan.name} (Fake Razorpay)`}
-                  </Text>
+                  {busy ? (
+                    <ActivityIndicator color="#FFF" />
+                  ) : (
+                    <Text style={styles.getPlanBtnText}>
+                      {hasPendingRequest
+                        ? 'Pending Admin Approval'
+                        : `Pay ₹${plan.price} & Get ${plan.name}`}
+                    </Text>
+                  )}
                 </TouchableOpacity>
               )}
             </View>
           );
         })}
       </ScrollView>
-
-      {/* Simulated / Fake Razorpay Checkout Modal */}
-      <Modal
-        visible={!!selectedPlan}
-        transparent
-        animationType="slide"
-        onRequestClose={closeFakeRazorpay}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalSheet}>
-            <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.razorTag}>FAKE RAZORPAY · TEST MODE</Text>
-                <Text style={styles.modalTitle}>
-                  {selectedPlan?.name} — ₹{selectedPlan?.price}
-                </Text>
-              </View>
-              <TouchableOpacity onPress={closeFakeRazorpay}>
-                <Ionicons name="close" size={24} color="#374151" />
-              </TouchableOpacity>
-            </View>
-
-            <Text style={styles.modalSub}>
-              No real money is charged. After simulated payment, your plan stays pending for up to 1
-              day until Admin approves and activates it.
-            </Text>
-
-            <Text style={styles.fieldLabel}>Select Test Payment Method</Text>
-            <View style={styles.methodRow}>
-              {METHODS.map((m) => {
-                const active = method === m.id;
-                return (
-                  <TouchableOpacity
-                    key={m.id}
-                    style={[styles.methodChip, active && styles.methodChipActive]}
-                    onPress={() => setMethod(m.id)}
-                  >
-                    <Text style={[styles.methodChipText, active && styles.methodChipTextActive]}>
-                      {m.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-
-            <Text style={styles.fieldLabel}>Test UPI / Reference Note (optional)</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="e.g. testuser@okicici or demo-ref-1"
-              value={upiOrRef}
-              onChangeText={setUpiOrRef}
-              maxLength={50}
-            />
-
-            <TouchableOpacity
-              style={[styles.payBtn, submitting && { opacity: 0.7 }]}
-              disabled={submitting}
-              onPress={confirmFakePayment}
-            >
-              {submitting ? (
-                <ActivityIndicator color="#FFF" />
-              ) : (
-                <Text style={styles.payBtnText}>
-                  Simulate Pay ₹{selectedPlan?.price ?? 0} & Request Plan
-                </Text>
-              )}
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 }
@@ -477,59 +433,4 @@ const styles = StyleSheet.create({
   },
   getPlanBtnDisabled: { backgroundColor: '#9CA3AF' },
   getPlanBtnText: { color: '#FFF', fontSize: 14, fontWeight: '700' },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'flex-end',
-  },
-  modalSheet: {
-    backgroundColor: '#FFF',
-    borderTopLeftRadius: 18,
-    borderTopRightRadius: 18,
-    padding: 20,
-    paddingBottom: 32,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-  },
-  razorTag: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#1D4ED8',
-    letterSpacing: 0.5,
-  },
-  modalTitle: { fontSize: 19, fontWeight: '800', color: '#111827', marginTop: 2 },
-  modalSub: { fontSize: 12, color: '#4B5563', marginTop: 8, lineHeight: 17 },
-  fieldLabel: { fontSize: 13, fontWeight: '700', color: '#1F2937', marginTop: 14, marginBottom: 6 },
-  methodRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
-  methodChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#D1D5DB',
-    backgroundColor: '#F9FAFB',
-  },
-  methodChipActive: { borderColor: GREEN, backgroundColor: '#ECFDF5' },
-  methodChipText: { fontSize: 12, fontWeight: '600', color: '#374151' },
-  methodChipTextActive: { color: GREEN, fontWeight: '700' },
-  input: {
-    borderWidth: 1,
-    borderColor: '#D1D5DB',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-    backgroundColor: '#FFF',
-  },
-  payBtn: {
-    marginTop: 18,
-    backgroundColor: '#1D4ED8',
-    borderRadius: 10,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  payBtnText: { color: '#FFF', fontSize: 15, fontWeight: '700' },
 });

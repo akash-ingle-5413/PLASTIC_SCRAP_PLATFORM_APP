@@ -7,6 +7,7 @@ import express, { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { db } from './db';
+import { createPaymentRouter } from './payments';
 import {
   addAuditLog as addAuditLogMemory,
   addDaysToExpiry,
@@ -158,7 +159,14 @@ setInterval(() => {
 }, 60 * 60 * 1000);
 
 app.use(cors());
-app.use(express.json());
+// app.use(express.json());
+app.use(
+  express.json({
+    verify: (req: any, _res, buf) => {
+      req.rawBody = buf;
+    },
+  })
+);
 
 type ExpoPushMsg = {
   to: string;
@@ -2517,6 +2525,11 @@ app.post('/api/notifications/read-all', requireUser, async (_req: Request, res: 
     res.status(500).json({ error: 'Could not update notifications.' });
   }
 });
+
+app.use(
+  '/api/payments',
+  createPaymentRouter({ requireUser, sendPushToUsers, addAuditLog })
+);
 
 // 4. Get Single User Profile (used by Mobile App to sync Pro/Verified/Removed status)
 app.get('/api/users/:id', (req: Request, res: Response) => {
