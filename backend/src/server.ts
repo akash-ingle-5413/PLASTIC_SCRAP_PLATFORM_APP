@@ -73,10 +73,10 @@ async function deleteOldNotifications() {
   await db.query(
     `DELETE nr FROM notification_reads nr
      JOIN notifications n ON n.id = nr.notification_id
-     WHERE n.created_at < DATE_SUB(NOW(), INTERVAL 15 DAY)`
+     WHERE n.created_at < DATE_SUB(NOW(), INTERVAL 8 DAY)`
   );
   const [result] = await db.query<ResultSetHeader>(
-    'DELETE FROM notifications WHERE created_at < DATE_SUB(NOW(), INTERVAL 15 DAY)'
+    'DELETE FROM notifications WHERE created_at < DATE_SUB(NOW(), INTERVAL 8 DAY)'
   );
   if (result.affectedRows) {
     console.log(`Notification cleanup: removed ${result.affectedRows} old item(s)`);
@@ -2526,10 +2526,117 @@ app.post('/api/notifications/read-all', requireUser, async (_req: Request, res: 
   }
 });
 
-app.use(
-  '/api/payments',
+app.use('/api/payments',
   createPaymentRouter({ requireUser, sendPushToUsers, addAuditLog })
 );
+
+app.post('/api/account/delete', requireUser, async (req: Request, res: Response) => {
+  const userId = res.locals.userId as number;
+  const pin = String(req.body?.pin ?? '');
+  if (!/^\d{6}$/.test(pin)) {
+    res.status(400).json({ message: 'Enter your 6-digit PIN.' });
+    return;
+  }
+
+  const conn = await db.getConnection();
+  let filePaths: string[] = [];
+  try {
+    const [rows] = await conn.query<RowDataPacket[]>(
+      `SELECT u.id, u.mobile, u.firm_name, u.pin_hash, u.account_type,
+              u.plan_id, u.plan_expires_at, p.is_free
+       FROM users u
+       LEFT JOIN plans p ON p.id = u.plan_id
+       WHERE u.id = ? LIMIT 1`,
+      [userId]
+    );
+    const u = rows[0];
+    if (!u) {
+      res.status(404).json({ message: 'Account not found.' });
+      return;
+    }
+    if (u.account_type === 'admin') {
+      res.status(400).json({ message: 'Admin accounts cannot be deleted here.' });
+      return;
+    }
+
+    const pinOk = await bcrypt.compare(pin, String(u.pin_hash));
+    if (!pinOk) {
+      res.status(400).json({ message: 'Incorrect PIN.' });
+      return;
+    }
+
+    // Block deletion while a paid plan is still running
+    if (u.plan_id && !u.is_free && u.plan_expires_at && new Date(u.plan_expires_at) > new Date()) {
+      const until = new Date(u.plan_expires_at).toLocaleDateString('en-IN');
+      res.status(400).json({
+        message: `You have an active plan until ${until}. You can delete your account after it ends.`,
+      });
+      return;
+    }
+
+    await conn.beginTransaction();
+
+    const [docs] = await conn.query<RowDataPacket[]>(
+      'SELECT storage_path FROM verification_documents WHERE user_id = ?',
+      [userId]
+    );
+    filePaths = docs.map((d) => String(d.storage_path));
+
+    await conn.query(
+      'DELETE FROM offer_contacts WHERE user_id = ? OR offer_id IN (SELECT id FROM offers WHERE user_id = ?)',
+      [userId, userId]
+    );
+    await conn.query('DELETE FROM offers WHERE user_id = ?', [userId]);
+    await conn.query('DELETE FROM verification_documents WHERE user_id = ?', [userId]);
+    await conn.query('DELETE FROM verification_requests WHERE user_id = ?', [userId]);
+    await conn.query('DELETE FROM pin_reset_requests WHERE user_id = ?', [userId]);
+    await conn.query('DELETE FROM password_reset_otps WHERE user_id = ?', [userId]);
+    await conn.query('DELETE FROM ads WHERE user_id = ?', [userId]);
+    await conn.query('DELETE FROM notification_reads WHERE user_id = ?', [userId]);
+    await conn.query('DELETE FROM notifications WHERE user_id = ?', [userId]);
+    await conn.query('DELETE FROM push_tokens WHERE user_id = ?', [userId]);
+    await conn.query('DELETE FROM complaints WHERE user_id = ?', [userId]);
+    await conn.query('DELETE FROM plan_reminders WHERE user_id = ?', [userId]);
+
+    // plan_requests and payment_orders stay for accounting. Only the user row is wiped.
+    await conn.query(
+      `UPDATE users
+       SET full_name = 'Deleted user',
+           mobile = CONCAT('D', LPAD(id, 9, '0')),
+           email = CONCAT('deleted-', id, '@deleted.invalid'),
+           pin_hash = '!deleted',
+           firm_name = 'Deleted account',
+           state = '-',
+           city = '-',
+           terms_accepted_at = NULL,
+           account_status = 'blocked',
+           block_reason = 'Account deleted by user',
+           verification_status = 'not_submitted',
+           must_change_pin = 0,
+           active_device_id = NULL,
+           plan_id = NULL,
+           plan_expires_at = NULL
+       WHERE id = ?`,
+      [userId]
+    );
+
+    await conn.commit();
+
+    // Remove uploaded verification files from the server (best effort)
+    for (const p of filePaths) {
+      fs.promises.unlink(path.resolve(p)).catch(() => {});
+    }
+
+    addAuditLog('User deleted own account', `${u.firm_name} (${u.mobile})`, 'User');
+    res.json({ message: 'Your account has been deleted.' });
+  } catch (err) {
+    await conn.rollback();
+    console.error('Delete account failed:', err);
+    res.status(500).json({ message: 'Could not delete your account. Please try again.' });
+  } finally {
+    conn.release();
+  }
+});
 
 // 4. Get Single User Profile (used by Mobile App to sync Pro/Verified/Removed status)
 app.get('/api/users/:id', (req: Request, res: Response) => {
@@ -3471,7 +3578,10 @@ app.get('/api/admin/subscribers', async (req: Request, res: Response) => {
   const search = String(req.query.search ?? '').trim().slice(0, 50);
   const filter = String(req.query.filter ?? 'all');
 
-  const where: string[] = ["account_type = 'subscriber'"];
+    const where: string[] = [
+    "account_type = 'subscriber'",
+    "(block_reason IS NULL OR block_reason <> 'Account deleted by user')",
+  ];
   const params: any[] = [];
 
   if (search) {
@@ -3510,6 +3620,8 @@ app.get('/api/admin/subscribers/:id', async (req: Request, res: Response) => {
               active_device_id, plan_expires_at, terms_accepted_at, created_at
        FROM users
        WHERE id = ? AND account_type = 'subscriber'
+      //  WHERE id = ? AND account_type = 'subscriber'
+       AND (block_reason IS NULL OR block_reason <> 'Account deleted by user')
        LIMIT 1`,
       [req.params.id]
     );
@@ -3599,7 +3711,8 @@ app.get('/api/admin/stats', async (_req: Request, res: Response) => {
          SUM(verification_status = 'approved') AS verified,
          SUM(account_status = 'blocked') AS blocked
        FROM users
-       WHERE account_type = 'subscriber'`
+       WHERE account_type = 'subscriber'
+         AND (block_reason IS NULL OR block_reason <> 'Account deleted by user')`
     );
     const [pins] = await db.query<RowDataPacket[]>(
       "SELECT COUNT(*) AS open_requests FROM pin_reset_requests WHERE status = 'open'"
@@ -4825,7 +4938,8 @@ app.get('/api/admin/reports/business', async (req: Request, res: Response) => {
       `SELECT id, full_name, firm_name, mobile, email, business_type, city, state,
               verification_status, account_status, DATE_FORMAT(created_at, ${FMT}) AS created_at
        FROM users
-       WHERE account_type = 'subscriber' AND created_at >= ${since}
+          WHERE account_type = 'subscriber' AND created_at >= ${since}
+         AND (block_reason IS NULL OR block_reason <> 'Account deleted by user')
        ORDER BY created_at DESC LIMIT 50000`,
       [months]
     );

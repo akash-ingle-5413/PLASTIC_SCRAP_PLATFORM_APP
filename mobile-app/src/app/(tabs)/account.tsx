@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -46,6 +47,9 @@ export default function AccountScreen() {
   const [complaints, setComplaints] = useState<MyComplaint[]>([]);
   const [complaintText, setComplaintText] = useState('');
   const [sendingComplaint, setSendingComplaint] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletePin, setDeletePin] = useState('');
+  const [deleting, setDeleting] = useState(false);
 
   const loadVerification = async () => {
     const token = (currentUser as any)?.token;
@@ -200,6 +204,49 @@ export default function AccountScreen() {
       { text: 'Cancel', style: 'cancel' },
       { text: 'Logout', style: 'destructive', onPress: () => logoutUser() },
     ]);
+  };
+
+    const closeDelete = () => {
+    if (deleting) return;
+    setDeleteOpen(false);
+    setDeletePin('');
+  };
+
+  const handleDeleteAccount = async () => {
+    if (deleting) return;
+    const token = (currentUser as any)?.token;
+    if (!token) {
+      Alert.alert('Session expired', 'Please log in again.');
+      return;
+    }
+    if (!/^\d{6}$/.test(deletePin)) {
+      Alert.alert('Invalid PIN', 'Enter your 6-digit PIN.');
+      return;
+    }
+    try {
+      setDeleting(true);
+      const res = await fetch(`${API_BASE_URL}/account/delete`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ pin: deletePin }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        Alert.alert('Could not delete', data.message || data.error || 'Please try again.');
+        return;
+      }
+      setDeleteOpen(false);
+      setDeletePin('');
+      logoutUser();
+      Alert.alert('Account deleted', data.message || 'Your account has been deleted.');
+    } catch (err: any) {
+      Alert.alert('Network error', err?.message || 'Could not reach backend.');
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
@@ -389,6 +436,51 @@ export default function AccountScreen() {
         <Ionicons name="log-out-outline" size={18} color="#D32F2F" />
         <Text style={styles.logoutText}>Logout</Text>
       </TouchableOpacity>
+
+            {/* Delete account */}
+      <TouchableOpacity style={styles.deleteBtn} onPress={() => setDeleteOpen(true)}>
+        <Ionicons name="trash-outline" size={18} color="#FFF" />
+        <Text style={styles.deleteText}>Delete My Account</Text>
+      </TouchableOpacity>
+
+      <Modal visible={deleteOpen} transparent animationType="fade" onRequestClose={closeDelete}>
+        <KeyboardAvoidingView style={styles.overlay} behavior="padding">
+          <View style={styles.popup}>
+            <Text style={styles.popupTitle}>Delete account permanently</Text>
+            <Text style={styles.popupText}>
+              Your account, offers, ads, documents and notifications will be deleted for good.
+              This cannot be undone. Payment records are kept for accounting without your
+              personal details. You cannot delete the account while a paid plan is active.
+            </Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Enter your 6-digit PIN"
+              secureTextEntry
+              keyboardType="number-pad"
+              maxLength={6}
+              value={deletePin}
+              onChangeText={(t) => setDeletePin(t.replace(/[^0-9]/g, ''))}
+            />
+            <View style={styles.popupRow}>
+              <TouchableOpacity style={styles.cancelBtn} onPress={closeDelete}>
+                <Text style={styles.cancelBtnText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.dangerBtn, deleting && { opacity: 0.7 }]}
+                disabled={deleting}
+                onPress={handleDeleteAccount}
+              >
+                {deleting ? (
+                  <ActivityIndicator color="#FFF" />
+                ) : (
+                  <Text style={styles.dangerBtnText}>Delete forever</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
     </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -507,6 +599,26 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   logoutText: { color: '#D32F2F', fontSize: 15, fontWeight: '700' },
+    deleteBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#C62828',
+    borderRadius: 8,
+    paddingVertical: 13,
+    marginTop: 12,
+  },
+  deleteText: { color: '#FFF', fontSize: 15, fontWeight: '700' },
+  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', padding: 20 },
+  popup: { backgroundColor: '#FFF', borderRadius: 12, padding: 18 },
+  popupTitle: { fontSize: 17, fontWeight: '700', color: '#C62828' },
+  popupText: { fontSize: 13, color: '#444', lineHeight: 18, marginTop: 8 },
+  popupRow: { flexDirection: 'row', gap: 10, marginTop: 14 },
+  cancelBtn: { flex: 1, backgroundColor: '#E5E7EB', borderRadius: 8, paddingVertical: 11, alignItems: 'center' },
+  cancelBtnText: { color: '#374151', fontWeight: '700', fontSize: 14 },
+  dangerBtn: { flex: 1.4, backgroundColor: '#C62828', borderRadius: 8, paddingVertical: 11, alignItems: 'center' },
+  dangerBtnText: { color: '#FFF', fontWeight: '700', fontSize: 14 },
   complaintInput: { minHeight: 80, textAlignVertical: 'top' },
   complaintItem: {
     marginTop: 10,
