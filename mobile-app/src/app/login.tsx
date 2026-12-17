@@ -10,14 +10,18 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { API_BASE_URL, useUser } from '../context/UserContext';
 
 export default function LoginScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ mobile?: string }>();
   const { setCurrentUser } = useUser();
 
-  const [mobile, setMobile] = useState('');
+  // After registering, the new user's mobile number is already filled in
+  const [mobile, setMobile] = useState(
+    String(params.mobile ?? '').replace(/\D/g, '').slice(0, 10)
+  );
   const [pin, setPin] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPin, setShowPin] = useState(false);

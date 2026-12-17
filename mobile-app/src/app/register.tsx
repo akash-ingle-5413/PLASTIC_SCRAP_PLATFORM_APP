@@ -12,7 +12,7 @@ import {
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { API_BASE_URL, useUser } from '../context/UserContext';
+import { API_BASE_URL } from '../context/UserContext';
 
 const ROLES = ['Recycler', 'Trader or Supplier', 'Manufacturer'] as const;
 type Role = (typeof ROLES)[number];
@@ -35,7 +35,7 @@ const isSimplePin = (p: string) =>
 
 export default function RegisterScreen() {
   const router = useRouter();
-  const { setCurrentUser } = useUser();
+  // const { setCurrentUser } = useUser();
 
   const [fullName, setFullName] = useState('');
   const [mobile, setMobile] = useState('');
@@ -149,9 +149,17 @@ export default function RegisterScreen() {
         return;
       }
 
-      // Account is created at once at Free level: log the user in and go to Home
-      setCurrentUser(data.user);
-      router.replace('/(tabs)/home');
+      // Account is created. The user now logs in with the mobile number and PIN.
+      Alert.alert(
+        'Account Created',
+        'Your account is ready. Please log in with your mobile number and PIN.',
+        [
+          {
+            text: 'OK',
+            onPress: () => router.replace({ pathname: '/login', params: { mobile } }),
+          },
+        ]
+      );
     } catch {
       Alert.alert(
         'Connection Error',
