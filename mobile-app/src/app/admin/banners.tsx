@@ -247,6 +247,30 @@ export default function AdsAdminScreen() {
     ]);
   };
 
+    // ---- Delete permanently (only for ads already deleted) ----
+  const onPurge = (ad: Ad) => {
+    Alert.alert(
+      'Delete permanently',
+      `"${ad.product}" will be removed from the database. This cannot be undone. Are you sure?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete forever',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await adminFetch(`/admin/ads/${ad.id}/permanent-delete`, { method: 'POST' });
+            } catch (err: any) {
+              Alert.alert('Failed', err.message || 'Could not delete the ad permanently.');
+            } finally {
+              loadAll();
+            }
+          },
+        },
+      ]
+    );
+  };
+
   // ---- Admin posts own ad ----
   const openForm = () => {
     setFProduct('');
@@ -410,11 +434,19 @@ export default function AdsAdminScreen() {
                     <Text style={styles.greyBtnText}>Stop</Text>
                   </TouchableOpacity>
                 )}
+                
                 {!isDeleted && (
                   <TouchableOpacity style={styles.redBtn} onPress={() => openReason(a, 'delete')}>
                     <Text style={styles.redBtnText}>Delete</Text>
                   </TouchableOpacity>
                 )}
+
+                {isDeleted && (
+                  <TouchableOpacity style={styles.redBtn} onPress={() => onPurge(a)}>
+                    <Text style={styles.redBtnText}>Delete permanently</Text>
+                  </TouchableOpacity>
+                )}
+
               </View>
             </View>
           );

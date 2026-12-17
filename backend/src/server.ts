@@ -3312,6 +3312,39 @@ app.post('/api/admin/ads/:id/delete', async (req: Request, res: Response) => {
   }
 });
 
+app.post('/api/admin/ads/:id/permanent-delete', async (req: Request, res: Response) => {
+  try {
+    const [rows] = await db.query<RowDataPacket[]>(
+      'SELECT id, product, status FROM ads WHERE id = ? LIMIT 1',
+      [req.params.id]
+    );
+    const ad = rows[0];
+    if (!ad) {
+      res.status(404).json({ message: 'Ad not found.' });
+      return;
+    }
+    if (ad.status !== 'deleted') {
+      res.status(400).json({ message: 'Delete the ad first. Only deleted ads can be removed permanently.' });
+      return;
+    }
+
+    const [result] = await db.query<ResultSetHeader>(
+      "DELETE FROM ads WHERE id = ? AND status = 'deleted'",
+      [ad.id]
+    );
+    if (result.affectedRows === 0) {
+      res.status(400).json({ message: 'Could not remove this ad.' });
+      return;
+    }
+
+    addAuditLog(`Permanently deleted ad #${ad.id}`, `Ad "${ad.product}"`, res.locals.admin.name);
+    res.json({ message: 'Ad permanently deleted.' });
+  } catch (err) {
+    console.error('Permanent delete ad failed:', err);
+    res.status(500).json({ message: 'Could not delete the ad permanently.' });
+  }
+});
+
 // Admin: logout (the panel clears its own token; this is here for the API call)
 app.post('/api/admin/logout', (_req: Request, res: Response) => {
   res.json({ message: 'Logged out' });
