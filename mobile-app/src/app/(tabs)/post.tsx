@@ -13,7 +13,8 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useUser } from '../../context/UserContext';
-import { userFetch } from '../../api/userApi';
+import { userFetch, userUpload } from '../../api/userApi';
+import PhotoPicker from '../../components/PhotoPicker';
 import OtherPostForm from '../../components/OtherPostForm';
 
 const OFFER_TYPES = ['SELL', 'BUY'] as const;
@@ -28,7 +29,8 @@ type Options = {
   units: string[];
   validDays: number[];
   isSubscriber: boolean;
-  offerLimit: number;
+   offerLimit: number;
+  photosPerOffer: number;
 };
 
 type PostErrors = {
@@ -102,6 +104,7 @@ export default function PostOfferScreen() {
   const [notes, setNotes] = useState('');
   const [errors, setErrors] = useState<PostErrors>({});
   const [mode, setMode] = useState<'choose' | 'plastic' | 'other'>('choose');
+  const [photos, setPhotos] = useState<string[]>([]);
 
   // Load the dropdown lists and the user's offer limit
   useEffect(() => {
@@ -148,7 +151,7 @@ export default function PostOfferScreen() {
 
     try {
       setPosting(true);
-      const data = await userFetch<{ note: string | null }>('/offers', token, {
+      const data = await userFetch<{ note: string | null; id: number }>('/offers', token, {
         method: 'POST',
         body: JSON.stringify({
           offerType: offerType.toLowerCase(),
@@ -168,6 +171,21 @@ export default function PostOfferScreen() {
           validDays,
         }),
       });
+
+      // Upload the photos one by one. The offer is already posted, so a failed photo does not lose it.
+      let failedPhotos = 0;
+      let photoError = '';
+      for (const uri of photos) {
+        try {
+          await userUpload(`/offers/${data.id}/photos`, token, uri);
+        } catch (e: any) {
+          failedPhotos += 1;
+          photoError = e?.message || 'Upload failed.';
+        }
+      }
+      const photoNote =
+        failedPhotos > 0 ? `\n\n${failedPhotos} photo(s) could not be uploaded: ${photoError}` : '';
+      setPhotos([]);
 
       setQuantity('');
       setPricePerKg('');
@@ -369,7 +387,10 @@ export default function PostOfferScreen() {
         {errors.notes && <Text style={styles.errorText}>{errors.notes}</Text>}
         <Text style={styles.hint}>Do not type phone numbers or email addresses here.</Text>
 
+             <PhotoPicker max={options.photosPerOffer ?? 0} photos={photos} onChange={setPhotos} />
+
         {/* Submit Button */}
+        
         <TouchableOpacity
           style={[styles.submitBtn, posting && { opacity: 0.7 }]}
           disabled={posting}

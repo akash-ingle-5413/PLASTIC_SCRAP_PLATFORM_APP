@@ -13,12 +13,13 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useUser } from '../context/UserContext';
-import { userFetch } from '../api/userApi';
+import { userFetch, userUpload } from '../api/userApi';
+import PhotoPicker from './PhotoPicker';
 
 const GREEN = '#1B7F4B';
 
 type Props = {
-  options: { units: string[]; deliveryTerms: string[]; validDays: number[] };
+ options: { units: string[]; deliveryTerms: string[]; validDays: number[]; photosPerOffer?: number };
   onBack: () => void;
   // used later for editing a post
   editId?: number;
@@ -97,6 +98,7 @@ export default function OtherPostForm({ options, onBack, editId, initial, onSave
   const [notes, setNotes] = useState(initial?.notes ?? '');
   const [errors, setErrors] = useState<Errors>({});
   const [posting, setPosting] = useState(false);
+  const [photos, setPhotos] = useState<string[]>([]);
 
   const validate = () => {
     const e: Errors = {};
@@ -137,7 +139,23 @@ export default function OtherPostForm({ options, onBack, editId, initial, onSave
           }),
         }
       );
-      if (data?.error) throw new Error(data.error);
+            if (data?.error) throw new Error(data.error);
+
+      // Upload the photos one by one (new posts only). A failed photo does not lose the offer.
+      let failedPhotos = 0;
+      let photoError = '';
+      if (!editId) {
+        for (const uri of photos) {
+          try {
+            await userUpload(`/offers/${data.id}/photos`, token, uri);
+          } catch (e: any) {
+            failedPhotos += 1;
+            photoError = e?.message || 'Upload failed.';
+          }
+        }
+      }
+      const photoNote =
+        failedPhotos > 0 ? `\n\n${failedPhotos} photo(s) could not be uploaded: ${photoError}` : '';
       if (editId) {
   Alert.alert('Offer Updated', 'Your changes are live.');
   onSaved?.();
@@ -147,7 +165,7 @@ export default function OtherPostForm({ options, onBack, editId, initial, onSave
 
       Alert.alert(
         editId ? 'Offer Updated' : 'Offer Published',
-        data?.note ?? (editId ? 'Your changes are live.' : 'Your offer is now live.'),
+        (data?.note ?? (editId ? 'Your changes are live.' : 'Your offer is now live.')) + photoNote,
         [
           { text: 'My Posts', onPress: () => router.push('/(tabs)/my-posts') },
           { text: 'OK', onPress: onBack },
@@ -288,7 +306,11 @@ export default function OtherPostForm({ options, onBack, editId, initial, onSave
           value={notes}
           onChangeText={setNotes}
         />
-        <Text style={styles.hint}>Do not type phone numbers or email addresses here.</Text>
+                <Text style={styles.hint}>Do not type phone numbers or email addresses here.</Text>
+
+        {!editId && (
+          <PhotoPicker max={options.photosPerOffer ?? 0} photos={photos} onChange={setPhotos} />
+        )}
 
         <TouchableOpacity
           style={[styles.submitBtn, posting && { opacity: 0.7 }]}

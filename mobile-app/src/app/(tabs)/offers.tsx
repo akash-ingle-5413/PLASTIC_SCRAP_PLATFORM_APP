@@ -456,6 +456,7 @@ import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useUser } from '../../context/UserContext';
 import { userFetch } from '../../api/userApi';
+import OfferPhotos from '../../components/OfferPhotos';
 import { priceText, qtyText, timeAgo } from '../../utils/format';
 
 type OfferType = 'sell' | 'buy';
@@ -480,6 +481,7 @@ productType: string | null;
   isMine: boolean;
   posterIsSubscriber: boolean;
   poster: { firmName: string; verified: boolean } | null;
+  photoIds?: number[];
 };
 
 const otherPrice = (price: number | null, negotiable: boolean, unit: string) =>
@@ -752,7 +754,10 @@ export default function OffersScreen() {
                   </Text>
                 </View>
 
+                <OfferPhotos photoIds={offer.photoIds ?? []} token={token} />
+
                 {renderPoster(offer)}
+                
               </View>
             ))
           )}

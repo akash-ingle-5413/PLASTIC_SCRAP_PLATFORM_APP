@@ -36,8 +36,15 @@
         }
       ],
       "expo-secure-store",
-      "expo-secure-store",
-      "expo-notifications"
+      "expo-notifications",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow the app to access your photos so you can add pictures of your products.",
+          "cameraPermission": "Allow the app to use the camera so you can take pictures of your products.",
+          "microphonePermission": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

@@ -1218,7 +1218,8 @@ app.get('/api/offers/options', requireUser, (_req: Request, res: Response) => {
     validDays: plan.validityOptions,
     isSubscriber: res.locals.isSubscriber,
     offerLimit: plan.activeOfferLimit,
-    canPost: plan.features.post_offers === true,
+      canPost: plan.features.post_offers === true,
+    photosPerOffer: plan.photosPerOffer,
     planName: plan.name,
   });
 });
@@ -1280,6 +1281,9 @@ if (category === 'plastic' || category === 'other') {
               o.polymer, o.product_form, o.grade, o.colour,
               o.quantity, o.unit, o.price_per_kg, o.negotiable, o.city, o.state,
               o.created_at, o.valid_until,
+              (SELECT COUNT(*) FROM offer_photos op WHERE op.offer_id = o.id) AS photo_count,
+              (SELECT op.id FROM offer_photos op WHERE op.offer_id = o.id
+               ORDER BY op.sort_order, op.id LIMIT 1) AS first_photo_id,
               u.firm_name, u.verification_status,
               (u.plan_expires_at > NOW()) AS poster_is_subscriber
        FROM offers o
@@ -1293,6 +1297,18 @@ if (category === 'plastic' || category === 'other') {
     const canPrice = plan.features.see_price === true;
     const canName = plan.features.see_poster_name === true;
     const canBadge = plan.features.see_verified_badge === true;
+
+      // All photo ids of these offers in one query
+    const photosByOffer: Record<number, number[]> = {};
+    if (rows.length > 0) {
+      const [photoRows] = await db.query<RowDataPacket[]>(
+        'SELECT id, offer_id FROM offer_photos WHERE offer_id IN (?) ORDER BY sort_order, id',
+        [rows.map((r) => r.id)]
+      );
+      for (const p of photoRows) {
+        (photosByOffer[Number(p.offer_id)] ??= []).push(Number(p.id));
+      }
+    }
 
     const offers = rows.map((r) => ({
       id: r.id,
@@ -1314,6 +1330,9 @@ if (category === 'plastic' || category === 'other') {
       postedAt: r.created_at,
       validUntil: r.valid_until,
       isMine: r.user_id === userId,
+      photoIds: photosByOffer[r.id] ?? [],
+      photoCount: Number(r.photo_count),
+      firstPhotoId: r.first_photo_id ?? null,
       posterIsSubscriber: !!r.poster_is_subscriber,
       poster: canName
         ? { firmName: r.firm_name, verified: canBadge && r.verification_status === 'approved' }
@@ -1561,6 +1580,11 @@ app.get('/api/offers/:id', requireUser, async (req: Request, res: Response) => {
     const canBadge = plan.features.see_verified_badge === true;
     const showPoster = !mine && (canName || canPhone);
 
+    const [photoRows] = await db.query<RowDataPacket[]>(
+      'SELECT id FROM offer_photos WHERE offer_id = ? ORDER BY sort_order, id',
+      [r.id]
+    );
+
     res.json({
       offer: {
         id: r.id,
@@ -1585,7 +1609,7 @@ app.get('/api/offers/:id', requireUser, async (req: Request, res: Response) => {
         postedAt: r.created_at,
         validUntil: r.valid_until,
         isMine: !!mine,
-        isSubscriber: res.locals.isSubscriber,
+        photoIds: photoRows.map((p) => Number(p.id)),        isSubscriber: res.locals.isSubscriber,
         posterIsSubscriber: !!r.poster_is_subscriber,
         canCall: !mine && canPhone && plan.features.call_button === true,
         canWhatsapp: !mine && canPhone && plan.features.whatsapp_button === true,
@@ -1812,7 +1836,13 @@ app.delete('/api/offers/:id', requireUser, async (req: Request, res: Response) =
       res.status(404).json({ error: 'Offer not found.' });
       return;
     }
+       // Remember the photo files first. The photo rows are removed together with the offer.
+    const [photoRows] = await db.query<RowDataPacket[]>(
+      'SELECT file_name FROM offer_photos WHERE offer_id = ?',
+      [o.id]
+    );
     await db.query('DELETE FROM offers WHERE id = ?', [o.id]);
+    deletePhotoFiles(photoRows.map((p) => String(p.file_name)));
     addAuditLog(
       `User deleted offer #${o.id} (${o.category === 'other' ? o.product_name : o.polymer})`,
       `${o.firm_name} (${o.mobile})`,
@@ -1826,6 +1856,169 @@ app.delete('/api/offers/:id', requireUser, async (req: Request, res: Response) =
 });
 
 // Remove my own offer (SRD 8.4)
+
+
+// ---------------------------------------------------------------------------
+// Offer photos
+// ---------------------------------------------------------------------------
+const OFFER_PHOTO_DIR = path.resolve(process.cwd(), 'uploads/offers');
+fs.mkdirSync(OFFER_PHOTO_DIR, { recursive: true });
+
+const OFFER_PHOTO_MIME = new Set(['image/jpeg', 'image/jpg', 'image/png']);
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB
+
+const offerPhotoUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, OFFER_PHOTO_DIR),
+    filename: (_req, file, cb) => {
+      const ext = file.mimetype === 'image/png' ? '.png' : '.jpg';
+      cb(null, `${Date.now()}-${crypto.randomBytes(8).toString('hex')}${ext}`);
+    },
+  }),
+  limits: { fileSize: MAX_PHOTO_BYTES, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    if (OFFER_PHOTO_MIME.has(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error('Only JPG or PNG photos up to 5 MB are allowed.'));
+    }
+  },
+});
+
+async function ensureOfferPhotosTable() {
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS offer_photos (
+      id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+      offer_id INT UNSIGNED NOT NULL,
+      file_name VARCHAR(100) NOT NULL,
+      sort_order INT NOT NULL DEFAULT 0,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (id),
+      KEY idx_op_offer (offer_id, sort_order),
+      CONSTRAINT fk_op_offer FOREIGN KEY (offer_id) REFERENCES offers(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB
+  `);
+}
+ensureOfferPhotosTable().catch((err) => console.error('offer_photos setup failed:', err));
+
+// Removes saved photo files from the server folder (the rows go with the offer)
+function deletePhotoFiles(fileNames: string[]) {
+  for (const name of fileNames) {
+    fs.unlink(path.resolve(OFFER_PHOTO_DIR, path.basename(String(name))), () => {});
+  }
+}
+
+// Add one photo to my own offer (checks the plan limit)
+app.post('/api/offers/:id/photos', requireUser, (req: Request, res: Response) => {
+  offerPhotoUpload.single('photo')(req, res, async (uploadErr: any) => {
+    const file = req.file;
+    const removeFile = () => {
+      if (file) fs.unlink(file.path, () => {});
+    };
+
+    if (uploadErr) {
+      const message =
+        uploadErr.code === 'LIMIT_FILE_SIZE'
+          ? 'Each photo must be 5 MB or smaller.'
+          : uploadErr.message || 'Could not upload the photo.';
+      res.status(400).json({ error: message });
+      return;
+    }
+    if (!file) {
+      res.status(400).json({ error: 'Choose a photo to upload.' });
+      return;
+    }
+
+    try {
+      const plan = res.locals.plan as PlanInfo;
+      const userId = res.locals.userId as number;
+
+      if (plan.photosPerOffer <= 0) {
+        removeFile();
+        res.status(403).json({ error: 'Your plan does not include photos. Upgrade your plan.' });
+        return;
+      }
+
+      const [offers] = await db.query<RowDataPacket[]>(
+        "SELECT id FROM offers WHERE id = ? AND user_id = ? AND status <> 'removed' LIMIT 1",
+        [req.params.id, userId]
+      );
+      const offer = offers[0];
+      if (!offer) {
+        removeFile();
+        res.status(404).json({ error: 'Offer not found.' });
+        return;
+      }
+
+      const [counts] = await db.query<RowDataPacket[]>(
+        'SELECT COUNT(*) AS n FROM offer_photos WHERE offer_id = ?',
+        [offer.id]
+      );
+      const already = Number(counts[0].n);
+      if (already >= plan.photosPerOffer) {
+        removeFile();
+        res.status(403).json({
+          error: `Photo limit reached (${plan.photosPerOffer} per offer on your plan).`,
+        });
+        return;
+      }
+
+      const [ins] = await db.query<ResultSetHeader>(
+        'INSERT INTO offer_photos (offer_id, file_name, sort_order) VALUES (?, ?, ?)',
+        [offer.id, file.filename, already]
+      );
+      res.status(201).json({ message: 'Photo added.', id: ins.insertId });
+    } catch (err) {
+      removeFile();
+      console.error('Upload offer photo failed:', err);
+      res.status(500).json({ error: 'Could not save the photo.' });
+    }
+  });
+});
+
+// Show one photo. Needs login; other people's photos need the "see offers" permission.
+app.get('/api/offer-photos/:photoId', requireUser, async (req: Request, res: Response) => {
+  const plan = res.locals.plan as PlanInfo;
+  const userId = res.locals.userId as number;
+  try {
+    const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT p.file_name, o.user_id, o.status, o.valid_until
+       FROM offer_photos p
+       JOIN offers o ON o.id = p.offer_id
+       WHERE p.id = ?
+       LIMIT 1`,
+      [req.params.photoId]
+    );
+    const r = rows[0];
+    if (!r) {
+      res.status(404).json({ error: 'Photo not found.' });
+      return;
+    }
+
+    const mine = r.user_id === userId;
+    const visible = r.status === 'active' && new Date(r.valid_until).getTime() > Date.now();
+    if (!mine && (!visible || plan.features.see_offers !== true)) {
+      res.status(404).json({ error: 'Photo not found.' });
+      return;
+    }
+
+    const safeName = path.basename(String(r.file_name));
+    const fullPath = path.resolve(OFFER_PHOTO_DIR, safeName);
+    if (!fullPath.startsWith(OFFER_PHOTO_DIR + path.sep) || !fs.existsSync(fullPath)) {
+      res.status(404).json({ error: 'Photo file is missing.' });
+      return;
+    }
+
+    res.setHeader('Content-Type', safeName.endsWith('.png') ? 'image/png' : 'image/jpeg');
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    fs.createReadStream(fullPath).pipe(res);
+  } catch (err) {
+    console.error('Show offer photo failed:', err);
+    res.status(500).json({ error: 'Could not open the photo.' });
+  }
+});
+
+
 app.post('/api/offers/:id/remove', requireUser, async (req: Request, res: Response) => {
   try {
     const [result] = await db.query<ResultSetHeader>(
@@ -2540,6 +2733,7 @@ app.post('/api/account/delete', requireUser, async (req: Request, res: Response)
 
   const conn = await db.getConnection();
   let filePaths: string[] = [];
+  let photoFiles: string[] = [];
   try {
     const [rows] = await conn.query<RowDataPacket[]>(
       `SELECT u.id, u.mobile, u.firm_name, u.pin_hash, u.account_type,
@@ -2586,6 +2780,13 @@ app.post('/api/account/delete', requireUser, async (req: Request, res: Response)
       'DELETE FROM offer_contacts WHERE user_id = ? OR offer_id IN (SELECT id FROM offers WHERE user_id = ?)',
       [userId, userId]
     );
+       const [photos] = await conn.query<RowDataPacket[]>(
+      `SELECT p.file_name FROM offer_photos p
+       JOIN offers o ON o.id = p.offer_id
+       WHERE o.user_id = ?`,
+      [userId]
+    );
+    photoFiles = photos.map((p) => String(p.file_name));
     await conn.query('DELETE FROM offers WHERE user_id = ?', [userId]);
     await conn.query('DELETE FROM verification_documents WHERE user_id = ?', [userId]);
     await conn.query('DELETE FROM verification_requests WHERE user_id = ?', [userId]);
@@ -2621,6 +2822,9 @@ app.post('/api/account/delete', requireUser, async (req: Request, res: Response)
     );
 
     await conn.commit();
+
+      // Remove the offer photo files from the server (best effort)
+    deletePhotoFiles(photoFiles);
 
     // Remove uploaded verification files from the server (best effort)
     for (const p of filePaths) {
@@ -3620,7 +3824,6 @@ app.get('/api/admin/subscribers/:id', async (req: Request, res: Response) => {
               active_device_id, plan_expires_at, terms_accepted_at, created_at
        FROM users
        WHERE id = ? AND account_type = 'subscriber'
-      //  WHERE id = ? AND account_type = 'subscriber'
        AND (block_reason IS NULL OR block_reason <> 'Account deleted by user')
        LIMIT 1`,
       [req.params.id]
