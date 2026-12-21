@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import * as SecureStore from 'expo-secure-store';
+import { getToken, setToken, deleteToken } from '../utils/adminTokenStorage';
 import { router } from 'expo-router';
 import { API_BASE_URL } from './UserContext';
 
@@ -29,7 +29,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const restore = async () => {
       try {
-        const token = await SecureStore.getItemAsync(TOKEN_KEY);
+        const token = await getToken(TOKEN_KEY);
         if (!token) return;
 
         const res = await fetch(`${API_BASE_URL}/admin/me`, {
@@ -39,7 +39,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
           const data = await res.json();
           setAdmin(data.admin);
         } else {
-          await SecureStore.deleteItemAsync(TOKEN_KEY);
+          await deleteToken(TOKEN_KEY);
         }
       } catch {
         // Backend not reachable: stay logged out
@@ -61,7 +61,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
 
       if (!res.ok) return data.message || 'Could not sign in.';
 
-      await SecureStore.setItemAsync(TOKEN_KEY, data.token);
+      await setToken(TOKEN_KEY, data.token);
       setAdmin(data.admin);
       return null;
     } catch {
@@ -70,7 +70,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = async () => {
-    await SecureStore.deleteItemAsync(TOKEN_KEY);
+    await deleteToken(TOKEN_KEY);
     setAdmin(null);
     router.replace('/admin/login');
   };

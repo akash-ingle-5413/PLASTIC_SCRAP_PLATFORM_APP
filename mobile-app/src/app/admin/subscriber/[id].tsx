@@ -14,7 +14,7 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import * as SecureStore from 'expo-secure-store';
+import { getToken } from '../../../utils/adminTokenStorage';
 import { adminFetch } from '../../../api/adminApi';
 import { API_BASE_URL } from '../../../context/UserContext';
 
@@ -112,9 +112,9 @@ export default function SubscriberDetailScreen() {
   const openDocument = async (doc: VerificationDoc) => {
     try {
       const token =
-        (await SecureStore.getItemAsync('plastic_scrap_admin_token')) ||
-        (await SecureStore.getItemAsync('adminToken')) ||
-        (await SecureStore.getItemAsync('admin_token'));
+        (await getToken('plastic_scrap_admin_token')) ||
+        (await getToken('adminToken')) ||
+        (await getToken('admin_token'));
       const url = `${API_BASE_URL}/admin/verification-documents/${doc.id}/file${
         token ? `?token=${encodeURIComponent(token)}` : ''
       }`;

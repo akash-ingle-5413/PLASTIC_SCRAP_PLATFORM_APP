@@ -1,4 +1,4 @@
-import * as SecureStore from 'expo-secure-store';
+import { getToken } from '../utils/adminTokenStorage';
 import { API_BASE_URL } from '../context/UserContext';
 
 // Use for every admin call. Example: adminFetch('/admin/pin-requests')
@@ -6,7 +6,7 @@ export async function adminFetch<T = any>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const token = await SecureStore.getItemAsync('admin_token');
+  const token = await getToken('admin_token');
 
   const res = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
