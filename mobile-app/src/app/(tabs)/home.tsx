@@ -619,8 +619,7 @@ const styles = StyleSheet.create({
     borderColor: GREEN,
   },
   quickBtnTextWhite: { color: '#FFF', fontSize: 13, fontWeight: '700' },
-  quickBtnTextGreen: { color: GREEN, fontSize: 13, fontWeight: '700' },
-filterRow: { flexDirection: 'row', gap: 8, paddingVertical: 10 },
+  quickBtnTextGreen: { color: GREEN, fontSize: 13, fontWeight: '700' }, 
 filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingVertical: 10 },
   filterChip: {
     paddingHorizontal: 14,
