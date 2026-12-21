@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -53,15 +53,36 @@ export default function RegisterScreen() {
   const [errors, setErrors] = useState<FormErrors>({});
   const [loading, setLoading] = useState(false);
 
-  const [productOptions, setProductOptions] = useState<string[]>([]);
-const [products, setProducts] = useState<string[]>([]);
+const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const fieldY = useRef<Record<string, number>>({});
+  const inputRefs = useRef<Record<string, { focus: () => void } | null>>({});
 
-useEffect(() => {
-  fetch(`${API_BASE_URL}/product-options`)
-    .then((r) => r.json())
-    .then((d) => setProductOptions(Array.isArray(d.products) ? d.products : []))
-    .catch(() => {});
-}, []);
+  // Same order as the fields on the screen
+  const FIELD_ORDER: (keyof FormErrors)[] = [
+    'fullName', 'mobile', 'email', 'pin', 'confirmPin', 'firmName', 'stateName', 'city', 'terms',
+  ];
+
+  // Show the errors, scroll to the first wrong field and put the cursor in it
+  const showErrors = (errs: FormErrors) => {
+    setErrors(errs);
+    const first = FIELD_ORDER.find((k) => errs[k]);
+    if (!first) return;
+    const y = fieldY.current[first];
+    if (y !== undefined) {
+      scrollRef.current?.scrollTo({ y: Math.max(y - 90, 0), animated: true });
+    }
+    setTimeout(() => inputRefs.current[first]?.focus(), 300);
+  };
+
+  const [productOptions, setProductOptions] = useState<string[]>([]);
+  const [products, setProducts] = useState<string[]>([]);
+
+  useEffect(() => {
+    fetch(`${API_BASE_URL}/product-options`)
+      .then((r) => r.json())
+      .then((d) => setProductOptions(Array.isArray(d.products) ? d.products : []))
+      .catch(() => {});
+  }, []);
 
   const onMobileChange = (text: string) => setMobile(text.replace(/[^0-9]/g, ''));
   const onPinChange = (text: string) => setPin(text.replace(/[^0-9]/g, ''));
@@ -121,7 +142,7 @@ useEffect(() => {
       newErrors.terms = 'Please accept the Terms & Conditions';
     }
 
-    setErrors(newErrors);
+    showErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
 
@@ -152,9 +173,9 @@ useEffect(() => {
       if (!res.ok) {
         // Show the server message under the right field when we can
         if (res.status === 409 && /mobile/i.test(data.error || '')) {
-          setErrors({ mobile: data.error });
+          showErrors({ mobile: data.error });
         } else if (res.status === 409 && /email/i.test(data.error || '')) {
-          setErrors({ email: data.error });
+          showErrors({ email: data.error });
         } else {
           Alert.alert('Registration Failed', data.error || 'Could not create the account.');
         }
@@ -188,6 +209,7 @@ useEffect(() => {
             behavior="padding"
     >
       <ScrollView
+        ref={scrollRef}
         contentContainerStyle={styles.container}
         keyboardShouldPersistTaps="handled"
       >
@@ -197,6 +219,8 @@ useEffect(() => {
         {/* Full Name */}
         <Text style={styles.label}>Full Name</Text>
         <TextInput
+          ref={(r) => { inputRefs.current.fullName = r; }}
+          onLayout={(e) => { fieldY.current.fullName = e.nativeEvent.layout.y; }}
           style={[styles.input, errors.fullName && styles.inputError]}
           placeholder="Enter your full name"
           autoCapitalize="words"
@@ -209,6 +233,8 @@ useEffect(() => {
         {/* Mobile Number */}
         <Text style={styles.label}>Mobile Number</Text>
         <TextInput
+          ref={(r) => { inputRefs.current.mobile = r; }}
+          onLayout={(e) => { fieldY.current.mobile = e.nativeEvent.layout.y; }}
           style={[styles.input, errors.mobile && styles.inputError]}
           placeholder="10 digit mobile number"
           keyboardType="number-pad"
@@ -221,6 +247,8 @@ useEffect(() => {
         {/* Email */}
         <Text style={styles.label}>Email</Text>
         <TextInput
+          ref={(r) => { inputRefs.current.email = r; }}
+          onLayout={(e) => { fieldY.current.email = e.nativeEvent.layout.y; }}
           style={[styles.input, errors.email && styles.inputError]}
           placeholder="name@company.com"
           keyboardType="email-address"
@@ -233,8 +261,12 @@ useEffect(() => {
 
         {/* PIN */}
         <Text style={styles.label}>6-Digit PIN</Text>
-        <View style={[styles.pinRow, errors.pin && styles.inputError]}>
+        <View
+          style={[styles.pinRow, errors.pin && styles.inputError]}
+          onLayout={(e) => { fieldY.current.pin = e.nativeEvent.layout.y; }}
+        >
           <TextInput
+            ref={(r) => { inputRefs.current.pin = r; }}
             style={styles.pinInput}
             placeholder="6 digit PIN"
             keyboardType="number-pad"
@@ -251,8 +283,12 @@ useEffect(() => {
 
         {/* Confirm PIN */}
         <Text style={styles.label}>Confirm PIN</Text>
-        <View style={[styles.pinRow, errors.confirmPin && styles.inputError]}>
+        <View
+          style={[styles.pinRow, errors.confirmPin && styles.inputError]}
+          onLayout={(e) => { fieldY.current.confirmPin = e.nativeEvent.layout.y; }}
+        >
           <TextInput
+            ref={(r) => { inputRefs.current.confirmPin = r; }}
             style={styles.pinInput}
             placeholder="Re-enter 6 digit PIN"
             keyboardType="number-pad"
@@ -270,6 +306,8 @@ useEffect(() => {
         {/* Firm Name */}
         <Text style={styles.label}>Firm Name</Text>
         <TextInput
+          ref={(r) => { inputRefs.current.firmName = r; }}
+          onLayout={(e) => { fieldY.current.firmName = e.nativeEvent.layout.y; }}
           style={[styles.input, errors.firmName && styles.inputError]}
           placeholder="Your company or firm name"
           maxLength={60}
@@ -300,6 +338,8 @@ useEffect(() => {
         {/* State */}
         <Text style={styles.label}>State</Text>
         <TextInput
+          ref={(r) => { inputRefs.current.stateName = r; }}
+          onLayout={(e) => { fieldY.current.stateName = e.nativeEvent.layout.y; }}
           style={[styles.input, errors.stateName && styles.inputError]}
           placeholder="e.g., Maharashtra"
           autoCapitalize="words"
@@ -311,6 +351,8 @@ useEffect(() => {
         {/* City */}
         <Text style={styles.label}>City</Text>
         <TextInput
+          ref={(r) => { inputRefs.current.city = r; }}
+          onLayout={(e) => { fieldY.current.city = e.nativeEvent.layout.y; }}
           style={[styles.input, errors.city && styles.inputError]}
           placeholder="e.g., Pune"
           autoCapitalize="words"
@@ -320,16 +362,17 @@ useEffect(() => {
         {errors.city && <Text style={styles.errorText}>{errors.city}</Text>}
 
         {/* Products I am interested in */}
-<Text style={styles.label}>Products I am interested in (optional)</Text>
-<Text style={{ fontSize: 12, color: '#6B7280', marginBottom: 6 }}>
-  You will see rates and offers only for these products. Leave empty to see everything.
-  You can change this later in Account.
-</Text>
-<ProductPicker options={productOptions} selected={products} onChange={setProducts} />
+        <Text style={styles.label}>Products I am interested in (optional)</Text>
+        <Text style={{ fontSize: 12, color: '#6B7280', marginBottom: 6 }}>
+          You will see rates and offers only for these products. Leave empty to see everything.
+          You can change this later in Account.
+        </Text>
+        <ProductPicker options={productOptions} selected={products} onChange={setProducts} />
 
         {/* Terms Checkbox */}
         <TouchableOpacity
           style={styles.termsRow}
+          onLayout={(e) => { fieldY.current.terms = e.nativeEvent.layout.y; }}
           onPress={() => setAcceptedTerms(!acceptedTerms)}
         >
           <View style={[styles.checkbox, acceptedTerms && styles.checkboxChecked]}>
