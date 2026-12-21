@@ -8,6 +8,8 @@ import jwt from 'jsonwebtoken';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { db } from './db';
 import { createPaymentRouter } from './payments';
+import { createPreferences, getUserPrefs, saveUserPrefs } from './preferences';
+import { createRatesFeed } from './ratesFeed';
 import {
   addAuditLog as addAuditLogMemory,
   addDaysToExpiry,
@@ -755,6 +757,9 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
   }
 });
 
+const preferences = createPreferences({ requireUser });
+app.use('/api', preferences.router);
+
 // 3. Auth: Register New User (saved in MySQL)
 app.post('/api/auth/register', async (req: Request, res: Response) => {
   const body = req.body ?? {};
@@ -819,6 +824,13 @@ app.post('/api/auth/register', async (req: Request, res: Response) => {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
       [fullName, mobile, email, pinHash, firmName, businessType, state, city]
     );
+
+        // Products the user chose on the Register screen (optional)
+    try {
+      await saveUserPrefs(result.insertId, body.polymers);
+    } catch (err) {
+      console.error('Saving registration preferences failed:', err);
+    }
 
     // Account is created at once at Free level (SRD 1.1.11)
     const user = {
@@ -1276,6 +1288,16 @@ if (category === 'plastic' || category === 'other') {
   }
 
   try {
+
+        const prefs = (await getUserPrefs(userId)).map((p) => p.toLowerCase());
+    if (prefs.length > 0) {
+      where.push(
+        `((COALESCE(o.category, 'plastic') <> 'other' AND LOWER(TRIM(o.polymer)) IN (?))
+          OR (o.category = 'other' AND LOWER(TRIM(o.product_name)) IN (?)))`
+      );
+      params.push(prefs, prefs);
+    }
+    
     const [rows] = await db.query<RowDataPacket[]>(
       `SELECT o.id, o.user_id, o.offer_type, o.category, o.product_name, o.product_type,
               o.polymer, o.product_form, o.grade, o.colour,
@@ -2579,13 +2601,19 @@ app.post('/api/verification', requireUser, async (req: Request, res: Response) =
 app.get('/api/rates', requireUser, async (_req: Request, res: Response) => {
   const plan = res.locals.plan as PlanInfo;
   const seeAll = plan.features.see_all_rates === true;
+    const userId = res.locals.userId as number;
 
   try {
+    const prefs = (await getUserPrefs(userId)).map((p) => p.toLowerCase());
+    const prefSql = prefs.length > 0 ? 'AND LOWER(TRIM(polymer)) IN (?)' : '';
+    const prefParams = prefs.length > 0 ? [prefs] : [];
+    
    const [rows] = await db.query<RowDataPacket[]>(
       `SELECT id, category, unit, polymer, product_form, grade, current_rate, previous_rate, updated_at
        FROM rate_items
-       WHERE active = 1 AND current_rate IS NOT NULL ${seeAll ? '' : 'AND show_to_free = 1'}
-       ORDER BY polymer, product_form, grade`
+       WHERE active = 1 AND current_rate IS NOT NULL ${seeAll ? '' : 'AND show_to_free = 1'} ${prefSql}
+       ORDER BY polymer, product_form, grade`,
+      prefParams
     );
 
     let lockedCount = 0;
@@ -2929,6 +2957,72 @@ function adminAuth(req: Request, res: Response, next: NextFunction) {
 }
 
 app.use('/api/admin', adminAuth);
+
+// ===================== AUTO RATES (external API) =====================
+const ratesFeed = createRatesFeed({ publishRates, sendPushToAllUsers, addAuditLog });
+
+// Built-in TEST rates API (the real API URL goes in .env later)
+app.use('/api/mock-rates', ratesFeed.mockRouter);
+
+// While Auto mode is ON, the admin cannot change a rate by hand.
+// Name / unit / "show to free" edits and deleting are still allowed.
+app.use('/api/admin/rates', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (req.method !== 'POST' && req.method !== 'PUT') return next();
+    if (req.path.endsWith('/free')) return next();
+    const isPublish = req.path === '/publish';
+    const sendsRate = String(req.body?.rate ?? '').trim() !== '';
+    if (!isPublish && !sendsRate) return next();
+
+    if (await ratesFeed.isAutoOn()) {
+      res.status(409).json({
+        message: 'Auto mode is ON. Rates come from the external API. Turn Auto mode off to change them by hand.',
+      });
+      return;
+    }
+    next();
+  } catch (err) {
+    console.error('Auto mode check failed:', err);
+    res.status(500).json({ message: 'Could not check the rates mode.' });
+  }
+});
+
+app.get('/api/admin/rates-auto', async (_req: Request, res: Response) => {
+  try {
+    res.json(await ratesFeed.getStatus());
+  } catch (err) {
+    console.error('Auto status failed:', err);
+    res.status(500).json({ message: 'Could not load the auto mode status.' });
+  }
+});
+
+app.post('/api/admin/rates-auto/mode', async (req: Request, res: Response) => {
+  if (typeof req.body?.auto !== 'boolean') {
+    res.status(400).json({ message: 'Send auto as true or false.' });
+    return;
+  }
+  try {
+    await ratesFeed.setAutoMode(req.body.auto, res.locals.admin.name);
+    res.json({
+      message: req.body.auto
+        ? 'Auto mode ON. Rates will update from the API every 24 hours.'
+        : 'Manual mode ON. The API is stopped. You can change rates by hand.',
+      ...(await ratesFeed.getStatus()),
+    });
+  } catch (err) {
+    console.error('Set auto mode failed:', err);
+    res.status(500).json({ message: 'Could not change the mode.' });
+  }
+});
+
+// "Fetch now" button (works only while Auto mode is ON)
+app.post('/api/admin/rates-auto/run', async (_req: Request, res: Response) => {
+  const result = await ratesFeed.runAutoUpdate();
+  res.status(result.ok ? 200 : 400).json({ ...result, ...(await ratesFeed.getStatus()) });
+});
+
+ratesFeed.start();
+// =================== END AUTO RATES ===================
 
 // ---------------------------------------------------------------------------
 // Admin: plans and feature checkboxes

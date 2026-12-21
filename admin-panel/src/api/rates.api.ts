@@ -71,3 +71,25 @@ export async function deleteRateItem(id: number) {
   const res = await api.delete(`/admin/rates/${id}`);
   return res.data;
 }
+
+export interface AutoRatesStatus {
+  autoMode: boolean;
+  lastRunAt: string | null;
+  lastStatus: "success" | "failed" | null;
+  lastMessage: string | null;
+}
+
+export async function fetchAutoStatus(): Promise<AutoRatesStatus> {
+  const res = await api.get("/admin/rates-auto");
+  return res.data;
+}
+
+export async function setAutoMode(auto: boolean) {
+  const res = await api.post("/admin/rates-auto/mode", { auto });
+  return res.data;
+}
+
+export async function runAutoNow() {
+  const res = await api.post("/admin/rates-auto/run");
+  return res.data;
+}

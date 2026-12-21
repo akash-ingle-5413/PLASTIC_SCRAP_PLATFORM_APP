@@ -14,6 +14,7 @@ import {
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { API_BASE_URL, useUser } from '../../context/UserContext';
+import ProductPreferences from '../../components/ProductPreferences';
 
 type MyComplaint = {
   id: number;
@@ -273,10 +274,27 @@ export default function AccountScreen() {
               </View>
             )}
           </View>
+          {/* Subscriber access card */}
+{/* {isSubscriber && (
+  <View style={styles.proCard}>
+    <Text style={styles.proCardTitle}>Subscriber Access Active</Text>
+    <Text style={styles.proCardSub}>
+      Poster names, mobile numbers, Call and WhatsApp are unlocked. {planExpiry}.
+    </Text>
+  </View>
+)} */}
           <Text style={styles.roleMeta}>
             {currentUser?.role} • {currentUser?.city}, {currentUser?.state}
           </Text>
           <Text style={styles.phoneMeta}>+91 {currentUser?.mobile}</Text>
+          {isSubscriber && (
+  <View style={[styles.proCard, { marginTop: 10, marginBottom: 0 }]}>
+    <Text style={styles.proCardTitle}>Subscriber Access Active</Text>
+    <Text style={styles.proCardSub}>
+      Poster names, mobile numbers, Call and WhatsApp are unlocked. {planExpiry}.
+    </Text>
+  </View>
+)}
         </View>
       </View>
 
@@ -305,6 +323,7 @@ export default function AccountScreen() {
           <Text style={styles.planBtnText}>View & Get Plans</Text>
         </TouchableOpacity>
       </View>
+      <ProductPreferences />
 
       {/* My Ads */}
       <View style={styles.sectionCard}>
@@ -512,6 +531,14 @@ const styles = StyleSheet.create({
     marginRight: 12,
   },
   profileInfo: { flex: 1 },
+  proCard: {
+  backgroundColor: '#064E3B',
+  borderRadius: 10,
+  padding: 14,
+  marginBottom: 14,
+},
+proCardTitle: { fontSize: 14, fontWeight: '700', color: '#FDE68A' },
+proCardSub: { fontSize: 12, color: '#D1FAE5', marginTop: 3 },
   nameRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
   firmName: { fontSize: 16, fontWeight: '700', color: '#111' },
   verifiedBadge: {

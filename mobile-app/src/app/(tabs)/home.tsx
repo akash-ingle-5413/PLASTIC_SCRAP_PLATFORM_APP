@@ -67,6 +67,8 @@ const AD_GRADIENTS: Record<string, [string, string]> = {
   purple: ['#5B21B6', '#A78BFA'],
 };
 
+// const MATERIAL_FILTERS = ['All', 'ABS', 'HDPE', 'LDPE', 'LLDPE', 'PET', 'PP', 'PS', 'PVC', 'Steel'];
+
 // Shows first digit and masks remaining digits with '*' for free users (e.g. 23 -> 2*)
 function formatMaskedRate(rate: number, isSubscriber: boolean): string {
   if (isSubscriber) return `₹${rate} / kg`;
@@ -89,7 +91,8 @@ export default function HomeScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [ads, setAds] = useState<AdItem[]>([]);
   const [adIndex, setAdIndex] = useState(0);
-  const [adWidth, setAdWidth] = useState(0);
+const [adWidth, setAdWidth] = useState(0);
+  const [selectedMaterial, setSelectedMaterial] = useState<string>('All');
   const adScroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const adPos = useRef(0);
 
@@ -140,6 +143,28 @@ export default function HomeScreen() {
     }, 4000);
     return () => clearInterval(timer);
   }, [ads.length, adWidth]);
+
+const materialFilters = [
+    'All',
+    ...Array.from(
+      new Set(
+        [...rates.map((r) => r.polymer), ...offers.map((o) => o.polymer)]
+          .map((name) => (name ?? '').trim())
+          .filter(Boolean)
+      )
+    ).sort((a, b) => a.localeCompare(b)),
+  ];
+
+  const matchesMaterial = (polymer?: string | null) =>
+    selectedMaterial === 'All' ||
+    (polymer ?? '').trim().toLowerCase() === selectedMaterial.toLowerCase();
+
+  const visibleRates =
+    selectedMaterial === 'All'
+      ? rates.slice(0, 4)
+      : rates.filter((r) => matchesMaterial(r.polymer));
+
+  const visibleOffers = offers.filter((o) => matchesMaterial(o.polymer));
 
   return (
     <ScrollView
@@ -193,7 +218,7 @@ export default function HomeScreen() {
       </View>
 
       {/* Plan banner */}
-      {isSubscriber ? (
+      {/* {isSubscriber ? (
         <View style={styles.proCard}>
           <View style={styles.proCardLeft}>
             <Text style={styles.proCardTitle}>Subscriber Access Active</Text>
@@ -214,7 +239,22 @@ export default function HomeScreen() {
             <Text style={styles.upgradeActionText}>Get Plan</Text>
           </TouchableOpacity>
         </View>
-      )}
+      // )} */}
+
+      {/* Plan banner (only for Free users) */}
+{!isSubscriber && (
+  <View style={styles.upgradeCard}>
+    <View style={styles.proCardLeft}>
+      <Text style={styles.upgradeTitle}>Subscribe to unlock</Text>
+      <Text style={styles.upgradeSub}>
+        See who posted each offer and contact them directly. Choose a plan to get started.
+      </Text>
+    </View>
+    <TouchableOpacity style={styles.upgradeActionBtn} onPress={() => router.push('/plans')}>
+      <Text style={styles.upgradeActionText}>Get Plan</Text>
+    </TouchableOpacity>
+  </View>
+)}
 
       {/* Ads carousel */}
       {ads.length > 0 && (
@@ -312,7 +352,26 @@ export default function HomeScreen() {
         </TouchableOpacity>
       </View>
 
- <LatestNews /> 
+<LatestNews />
+
+      {/* Material Filter */}
+    {/* Material Filter */}
+<View style={styles.filterRow}>
+  {materialFilters.map((item) => {
+    const active = selectedMaterial === item;
+    return (
+      <TouchableOpacity
+        key={item}
+        style={[styles.filterChip, active && styles.filterChipActive]}
+        onPress={() => setSelectedMaterial(item)}
+      >
+        <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
+          {item}
+        </Text>
+      </TouchableOpacity>
+    );
+  })}
+</View>
 
       {/* Today's Rates */}
       <View style={styles.sectionHeader}>
@@ -322,10 +381,14 @@ export default function HomeScreen() {
         </TouchableOpacity>
       </View>
 
-      {rates.length === 0 ? (
-        <Text style={styles.emptyText}>Rates will appear here once published.</Text>
+{visibleRates.length === 0 ? (
+        <Text style={styles.emptyText}>
+          {selectedMaterial === 'All'
+            ? 'Rates will appear here once published.'
+            : `No rates for ${selectedMaterial}.`}
+        </Text>
       ) : (
-        rates.slice(0, 4).map((r) => (
+        visibleRates.map((r) => (
           <TouchableOpacity key={r.id} style={styles.rateCard} onPress={() => router.push('/rates')}>
             <View style={styles.rateLeft}>
               <Text style={styles.rateMaterial}>
@@ -363,12 +426,16 @@ export default function HomeScreen() {
         </TouchableOpacity>
       </View>
 
-      {loading ? (
+{loading ? (
         <ActivityIndicator size="large" color={GREEN} style={{ marginTop: 20 }} />
-      ) : offers.length === 0 ? (
-        <Text style={styles.emptyText}>No offers yet. Be the first to post one.</Text>
+      ) : visibleOffers.length === 0 ? (
+        <Text style={styles.emptyText}>
+          {selectedMaterial === 'All'
+            ? 'No offers yet. Be the first to post one.'
+            : `No offers for ${selectedMaterial}.`}
+        </Text>
       ) : (
-        offers.map((offer) => (
+        visibleOffers.map((offer) => (
           <TouchableOpacity
             key={offer.id}
             style={styles.rateCard}
@@ -553,6 +620,19 @@ const styles = StyleSheet.create({
   },
   quickBtnTextWhite: { color: '#FFF', fontSize: 13, fontWeight: '700' },
   quickBtnTextGreen: { color: GREEN, fontSize: 13, fontWeight: '700' },
+filterRow: { flexDirection: 'row', gap: 8, paddingVertical: 10 },
+filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingVertical: 10 },
+  filterChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+  },
+  filterChipActive: { backgroundColor: GREEN, borderColor: GREEN },
+  filterChipText: { fontSize: 13, fontWeight: '600', color: '#374151' },
+  filterChipTextActive: { color: '#FFFFFF' },
   sectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { API_BASE_URL } from '../context/UserContext';
+import ProductPicker from '../components/ProductPicker';
 
 const ROLES = ['Recycler', 'Trader or Supplier', 'Manufacturer'] as const;
 type Role = (typeof ROLES)[number];
@@ -51,6 +52,16 @@ export default function RegisterScreen() {
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [errors, setErrors] = useState<FormErrors>({});
   const [loading, setLoading] = useState(false);
+
+  const [productOptions, setProductOptions] = useState<string[]>([]);
+const [products, setProducts] = useState<string[]>([]);
+
+useEffect(() => {
+  fetch(`${API_BASE_URL}/product-options`)
+    .then((r) => r.json())
+    .then((d) => setProductOptions(Array.isArray(d.products) ? d.products : []))
+    .catch(() => {});
+}, []);
 
   const onMobileChange = (text: string) => setMobile(text.replace(/[^0-9]/g, ''));
   const onPinChange = (text: string) => setPin(text.replace(/[^0-9]/g, ''));
@@ -133,6 +144,7 @@ export default function RegisterScreen() {
           state: stateName.trim(),
           city: city.trim(),
           termsAccepted: acceptedTerms,
+          polymers: products,
         }),
       });
       const data = await res.json();
@@ -306,6 +318,14 @@ export default function RegisterScreen() {
           onChangeText={setCity}
         />
         {errors.city && <Text style={styles.errorText}>{errors.city}</Text>}
+
+        {/* Products I am interested in */}
+<Text style={styles.label}>Products I am interested in (optional)</Text>
+<Text style={{ fontSize: 12, color: '#6B7280', marginBottom: 6 }}>
+  You will see rates and offers only for these products. Leave empty to see everything.
+  You can change this later in Account.
+</Text>
+<ProductPicker options={productOptions} selected={products} onChange={setProducts} />
 
         {/* Terms Checkbox */}
         <TouchableOpacity

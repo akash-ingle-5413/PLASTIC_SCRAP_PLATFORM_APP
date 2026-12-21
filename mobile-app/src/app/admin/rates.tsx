@@ -28,6 +28,13 @@ type Item = {
   updated_at: string | null;
 };
 
+type AutoStatus = {
+  autoMode: boolean;
+  lastRunAt: string | null;
+  lastStatus: string | null;
+  lastMessage: string | null;
+};
+
 const isValid = (v: string) => /^\d+(\.\d{1,2})?$/.test(v) && Number(v) > 0;
 
 export default function AdminRatesScreen() {
@@ -43,6 +50,9 @@ export default function AdminRatesScreen() {
   const [prodRate, setProdRate] = useState('');
   const [prodFree, setProdFree] = useState(false);
   const [submittingForm, setSubmittingForm] = useState(false);
+  const [autoOn, setAutoOn] = useState(false);
+const [autoInfo, setAutoInfo] = useState('');
+const [autoBusy, setAutoBusy] = useState(false);
 
   const openAddModal = () => {
     setEditingItem(null);
@@ -84,7 +94,7 @@ export default function AdminRatesScreen() {
           body: JSON.stringify({
             ...(isOther ? { name: cleanName } : {}),
             unit: prodUnit,
-            rate: cleanRate || undefined,
+            rate: autoOn ? undefined : cleanRate || undefined,
             showToFree: prodFree,
           }),
         });
@@ -94,7 +104,7 @@ export default function AdminRatesScreen() {
           body: JSON.stringify({
             name: cleanName,
             unit: prodUnit,
-            rate: cleanRate || undefined,
+           rate: autoOn ? undefined : cleanRate || undefined,
             showToFree: prodFree,
           }),
         });
@@ -141,6 +151,7 @@ export default function AdminRatesScreen() {
         start[i.id] = i.current_rate !== null ? String(Number(i.current_rate)) : '';
       });
       setValues(start);
+      loadAuto();
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Could not load rates.');
     } finally {
@@ -153,6 +164,49 @@ export default function AdminRatesScreen() {
       load();
     }, [])
   );
+
+  const loadAuto = async () => {
+  try {
+    const s = await adminFetch<AutoStatus>('/admin/rates-auto');
+    setAutoOn(s.autoMode);
+    setAutoInfo(
+      s.lastMessage
+        ? `Last auto update: ${s.lastRunAt ? new Date(s.lastRunAt).toLocaleString() : 'never'} (${s.lastStatus ?? '-'}) - ${s.lastMessage}`
+        : ''
+    );
+  } catch {
+    // keep the old mode if the status cannot be loaded
+  }
+};
+
+const changeMode = async (on: boolean) => {
+  try {
+    setAutoBusy(true);
+    await adminFetch('/admin/rates-auto/mode', {
+      method: 'POST',
+      body: JSON.stringify({ auto: on }),
+    });
+    await loadAuto();
+  } catch (err: any) {
+    Alert.alert('Failed', err.message || 'Could not change the mode.');
+  } finally {
+    setAutoBusy(false);
+  }
+};
+
+const fetchNow = async () => {
+  try {
+    setAutoBusy(true);
+    const r = await adminFetch<{ message: string }>('/admin/rates-auto/run', { method: 'POST' });
+    Alert.alert('Done', r.message);
+    await load();
+  } catch (err: any) {
+    Alert.alert('Failed', err.message || 'Could not fetch rates.');
+    await loadAuto();
+  } finally {
+    setAutoBusy(false);
+  }
+};
 
   const setValue = (id: number, text: string) => {
     const cleaned = text.replace(/[^0-9.]/g, '');
@@ -265,9 +319,10 @@ export default function AdminRatesScreen() {
         <View style={styles.inputBox}>
           <Text style={styles.rs}>₹/{item.unit || 'kg'}</Text>
           <TextInput
-            style={[styles.input, moved && styles.inputMoved]}
+           style={[styles.input, moved && styles.inputMoved, autoOn && styles.inputLocked]}
             keyboardType="decimal-pad"
             placeholder="0.00"
+            editable={!autoOn}
             value={v}
             onChangeText={(t) => setValue(item.id, t)}
           />
@@ -302,12 +357,34 @@ export default function AdminRatesScreen() {
             renderItem={renderItem}
             contentContainerStyle={{ padding: 16, paddingBottom: 100 }}
             keyboardShouldPersistTaps="handled"
-            ListHeaderComponent={
-              <Text style={styles.note}>
-                Rates are entered by CodeOne. Do not copy them from another website without written
-                permission. Fields start with the last published rate. Change only what moved.
-              </Text>
-            }
+            extraData={autoOn}
+ListHeaderComponent={
+  <View>
+    <View style={styles.modeCard}>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.modeTitle}>{autoOn ? 'Auto mode (API)' : 'Manual mode'}</Text>
+        <Text style={styles.sub}>
+          {autoOn
+            ? 'Rates update from the external API every 24 hours. Manual rate changes are locked.'
+            : 'Only you can change rates. The external API is stopped.'}
+        </Text>
+        {autoInfo ? <Text style={styles.sub}>{autoInfo}</Text> : null}
+        {autoOn && (
+          <TouchableOpacity onPress={fetchNow} disabled={autoBusy}>
+            <Text style={[styles.editText, { marginTop: 6 }]}>Fetch now</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+      <Switch
+        value={autoOn}
+        disabled={autoBusy}
+        onValueChange={changeMode}
+        trackColor={{ true: GREEN }}
+      />
+    </View>
+    {/* keep your existing <Text style={styles.note}>...</Text> here, unchanged */}
+  </View>
+}
             ListEmptyComponent={<Text style={styles.empty}>No rate rows yet.</Text>}
           />
           <View style={styles.footer}>
@@ -369,6 +446,7 @@ export default function AdminRatesScreen() {
               placeholder="0.00"
               keyboardType="decimal-pad"
               value={prodRate}
+              editable={!autoOn}
               onChangeText={setProdRate}
             />
 
@@ -443,6 +521,18 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFF',
   },
   inputMoved: { borderColor: GREEN, backgroundColor: '#F0FDF4' },
+  inputLocked: { backgroundColor: '#EEE', color: '#888' },
+modeCard: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  backgroundColor: '#FFF',
+  borderRadius: 10,
+  padding: 14,
+  marginBottom: 12,
+  borderWidth: 1,
+  borderColor: '#E3E8E5',
+},
+modeTitle: { fontSize: 15, fontWeight: '700', color: GREEN },
   footer: {
     position: 'absolute',
     left: 0,
