@@ -634,7 +634,7 @@ export default function OffersScreen() {
     <View style={styles.screen}>
       {/* Header */}
       <View style={styles.header}>
-        <Text style={styles.title}>Scrap Offers</Text>
+        <Text style={styles.title}>Buy & Sell</Text>
         {isSubscriber ? (
           <View style={styles.proPill}>
             <Ionicons name="star" size={12} color="#78350F" />
@@ -702,7 +702,7 @@ export default function OffersScreen() {
         >
           {offers.length === 0 ? (
             <View style={styles.emptyBox}>
-              <Text style={styles.emptyText}>No matching offers found.</Text>
+             <Text style={styles.emptyText}>No matching buy or sell posts found.</Text>
             </View>
           ) : (
             offers.map((offer) => (

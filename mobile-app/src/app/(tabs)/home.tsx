@@ -348,7 +348,7 @@ const materialFilters = [
           onPress={() => router.push('/(tabs)/offers')}
         >
           <Ionicons name="search" size={18} color={GREEN} />
-          <Text style={styles.quickBtnTextGreen}>Browse Offers</Text>
+          <Text style={styles.quickBtnTextGreen}>Browse Buy & Sell</Text>
         </TouchableOpacity>
       </View>
 
@@ -420,7 +420,7 @@ const materialFilters = [
 
       {/* Latest Offers */}
       <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>Latest Offers</Text>
+        <Text style={styles.sectionTitle}>Latest Buy & Sell</Text>
         <TouchableOpacity onPress={() => router.push('/(tabs)/offers')}>
           <Text style={styles.sectionLink}>View all</Text>
         </TouchableOpacity>

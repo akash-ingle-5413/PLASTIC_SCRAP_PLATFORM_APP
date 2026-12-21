@@ -151,7 +151,7 @@ const confirmDelete = (post: MyOffer) => {
       <View style={styles.header}>
         <View>
           <Text style={styles.title}>My Posts</Text>
-          <Text style={styles.subtitle}>Manage your offers</Text>
+          <Text style={styles.subtitle}>Manage your buy & sell posts</Text>
         </View>
         <TouchableOpacity style={styles.newBtn} onPress={() => router.push('/(tabs)/post')}>
           <Ionicons name="add" size={18} color="#FFF" />
@@ -199,7 +199,7 @@ const confirmDelete = (post: MyOffer) => {
         >
           {visiblePosts.length === 0 ? (
             <View style={styles.emptyBox}>
-              <Text style={styles.emptyTitle}>No offers in this view</Text>
+             <Text style={styles.emptyTitle}>No posts in this view</Text>
               <Text style={styles.emptySub}>
                 Tap "+ New" above to post a Buy or Sell plastic scrap offer.
               </Text>
