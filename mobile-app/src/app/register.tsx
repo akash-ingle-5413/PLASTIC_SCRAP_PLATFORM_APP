@@ -215,7 +215,7 @@ const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
         keyboardShouldPersistTaps="handled"
       >
         <Image
-          source={require('../assets/images/scrapwala-logo.png')}
+          source={require('../../assets/images/scrapwala-logo.png')}
           style={styles.logo}
           resizeMode="contain"
         />
