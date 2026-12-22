@@ -1,6 +1,6 @@
 # ScrapWala — Google Play Store Launch Guide & Declarations
 
-Before submitting `com.codeone.plasticscrap` to Google Play Console, review each section below carefully and replace bracketed placeholders (`[SUPPORT_EMAIL]`, `[COMPANY_LEGAL_NAME]`, `[COMPANY_ADDRESS]`, `[GRIEVANCE_OFFICER_NAME]`, `[CITY, STATE]`) in the legal documents.
+Before submitting `in.codeone.scrapwala` to Google Play Console, review each section below carefully and replace bracketed placeholders (`[SUPPORT_EMAIL]`, `[COMPANY_LEGAL_NAME]`, `[COMPANY_ADDRESS]`, `[GRIEVANCE_OFFICER_NAME]`, `[CITY, STATE]`) in the legal documents.
 
 ---
 

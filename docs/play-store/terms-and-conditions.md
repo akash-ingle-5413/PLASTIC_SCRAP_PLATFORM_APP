@@ -2,7 +2,7 @@
 
 **Effective Date:** December 22, 2026  
 **Last Updated:** December 22, 2026  
-**App Name:** ScrapWala (`com.codeone.plasticscrap`)  
+**App Name:** ScrapWala (`in.codeone.scrapwala`)  
 **Operator:** [COMPANY_LEGAL_NAME] ("CodeOne", "we", "us", "our")  
 **Contact Email:** [SUPPORT_EMAIL]
 
