@@ -1,0 +1,60 @@
+name: SCRAP Build and Deploy
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'backend/**'
+      - 'admin-panel/**'
+      - '.github/workflows/deploy.yml'
+  workflow_dispatch:
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build backend
+        working-directory: backend
+        run: |
+          npm ci
+          npx tsc --noEmit
+
+      - name: Build Admin Panel
+        working-directory: admin-panel
+        run: |
+          npm ci
+          echo "VITE_API_URL=/api" > .env.production
+          npm run build
+
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.SCRAP_SSH_KEY }}
+
+      - name: Add server to known hosts
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -H 188.241.187.228 >> ~/.ssh/known_hosts
+
+      - name: Deploy backend source
+        run: |
+          rsync -az backend/src/ root@188.241.187.228:/opt/apps/scrap/backend/src/
+          rsync -az backend/package.json backend/package-lock.json backend/tsconfig.json root@188.241.187.228:/opt/apps/scrap/backend/
+
+      - name: Deploy Admin Panel
+        run: |
+          rsync -az admin-panel/dist/ root@188.241.187.228:/opt/apps/scrap/admin-panel/dist/
+
+      - name: Restart SCRAP backend
+        run: |
+          ssh root@188.241.187.228 'cd /opt/apps/scrap/backend && npm ci && pm2 restart scrap-backend --update-env && curl --fail --silent http://127.0.0.1:4000/api/health'
