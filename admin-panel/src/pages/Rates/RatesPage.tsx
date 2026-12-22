@@ -312,7 +312,7 @@
 
 import { useEffect, useState } from "react";
 import {
-  Alert, Button, Card, Form, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Typography, message,
+  Alert, AutoComplete, Button, Card, Form, Input, Modal, Popconfirm,Radio, Select, Space, Switch, Table, Tag, Typography, message,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SaveOutlined, SyncOutlined } from "@ant-design/icons";
@@ -322,6 +322,7 @@ import {
   publishAdminRates,
   toggleRateFreeAccess,
   createRateItem,
+  fetchRateOptions,
   updateRateItem,
   deleteRateItem,
   fetchAutoStatus,
@@ -357,6 +358,14 @@ export default function RatesPage() {
   const queryClient = useQueryClient();
   const [draftRates, setDraftRates] = useState<Record<number, string>>({});
   const [form] = Form.useForm();
+  const category = Form.useWatch("category", form);
+const { data: rateOptions } = useQuery({
+  queryKey: ["admin-rate-options"],
+  queryFn: fetchRateOptions,
+});
+const toOptions = (list?: string[]) => (list ?? []).map((v) => ({ value: v }));
+const matchTyped = (input: string, option?: { value?: string | number }) =>
+  String(option?.value ?? "").toLowerCase().includes(input.toLowerCase());
 const [modalOpen, setModalOpen] = useState(false);
 const [editing, setEditing] = useState<RateItem | null>(null);
 const [saving, setSaving] = useState(false);
@@ -445,7 +454,7 @@ const lockName = !!editing && editing.category !== "other";
  const openAdd = () => {
   setEditing(null);
   form.resetFields();
-  form.setFieldsValue({ unit: "kg", showToFree: false });
+  form.setFieldsValue({ category: "plastic", unit: "kg", showToFree: false });
   setModalOpen(true);
 };
 
@@ -464,18 +473,26 @@ const handleSave = async () => {
   try {
     const v = await form.validateFields();
     setSaving(true);
-    const payload = {
-      name: String(v.name ?? "").trim(),
+    const base = {
       unit: v.unit,
       rate: autoOn ? "" : String(v.rate ?? "").trim(),
       showToFree: !!v.showToFree,
     };
     const res = editing
-      ? await updateRateItem(editing.id, payload)
-      : await createRateItem(payload);
+      ? await updateRateItem(editing.id, { ...base, name: String(v.name ?? "").trim() })
+      : await createRateItem({
+          ...base,
+          category: v.category,
+          name: String(v.name ?? "").trim(),
+          polymer: String(v.polymer ?? "").trim(),
+          productForm: String(v.productForm ?? "").trim(),
+          grade: String(v.grade ?? "").trim(),
+          type: String(v.type ?? "").trim(),
+        });
     message.success(res?.message || "Saved.");
     setModalOpen(false);
     queryClient.invalidateQueries({ queryKey: ["admin-rates"] });
+    queryClient.invalidateQueries({ queryKey: ["admin-rate-options"] });
   } catch (err: any) {
     if (err?.errorFields) return;
     message.error(errText(err));
@@ -648,52 +665,109 @@ const handleDelete = async (row: RateItem) => {
         size="middle"
       />
 
-            <Modal
-        title={editing ? "Edit rate item" : "Add product rate"}
-        open={modalOpen}
-        onOk={handleSave}
-        onCancel={() => setModalOpen(false)}
-        okText="Save"
-        confirmLoading={saving}
-        forceRender
+<Modal
+  title={editing ? "Edit rate item" : "Add product rate"}
+  open={modalOpen}
+  onOk={handleSave}
+  onCancel={() => setModalOpen(false)}
+  okText="Save"
+  confirmLoading={saving}
+  forceRender
+>
+  <Form form={form} layout="vertical">
+    {!editing && (
+      <Form.Item label="Category" name="category">
+        <Radio.Group
+          optionType="button"
+          buttonStyle="solid"
+          options={[
+            { value: "plastic", label: "Plastic" },
+            { value: "other", label: "Other" },
+          ]}
+        />
+      </Form.Item>
+    )}
+
+    {!editing && category === "plastic" && (
+      <>
+        <Form.Item
+          label="Polymer"
+          name="polymer"
+          rules={[
+            { required: true, message: "Enter the polymer (e.g., LDPE)" },
+            { min: 2, max: 30, message: "2 to 30 characters" },
+          ]}
+        >
+          <AutoComplete
+            options={toOptions(rateOptions?.polymers)}
+            filterOption={matchTyped}
+            placeholder="Pick or type, e.g., LDPE"
+          />
+        </Form.Item>
+        <Form.Item label="Product form (optional)" name="productForm" rules={[{ max: 30, message: "Up to 30 characters" }]}>
+          <AutoComplete
+            options={toOptions(rateOptions?.productForms)}
+            filterOption={matchTyped}
+            placeholder="Pick or type, e.g., Scrap"
+          />
+        </Form.Item>
+        <Form.Item label="Grade (optional)" name="grade" rules={[{ max: 30, message: "Up to 30 characters" }]}>
+          <AutoComplete
+            options={toOptions(rateOptions?.grades)}
+            filterOption={matchTyped}
+            placeholder="Pick or type, e.g., Film"
+          />
+        </Form.Item>
+      </>
+    )}
+
+    {(editing || category !== "plastic") && (
+      <Form.Item
+        label="Product name"
+        name="name"
+        rules={
+          lockName
+            ? []
+            : [
+                { required: true, message: "Enter the product name" },
+                { min: 2, max: 30, message: "2 to 30 characters" },
+              ]
+        }
+        extra={lockName ? "The name of a plastic item cannot be changed." : undefined}
       >
-        <Form form={form} layout="vertical">
-          <Form.Item
-            label="Product name"
-            name="name"
-            rules={
-              lockName
-                ? []
-                : [
-                    { required: true, message: "Enter the product name" },
-                    { min: 2, max: 30, message: "2 to 30 characters" },
-                  ]
-            }
-            extra={lockName ? "The name of a plastic item cannot be changed." : undefined}
-          >
-            <Input disabled={lockName} placeholder="e.g., Iron scrap" />
-          </Form.Item>
-          <Form.Item label="Unit" name="unit">
-            <Select
-              disabled={lockName}
-              options={[
-                { value: "kg", label: "kg" },
-                { value: "tonne", label: "tonne" },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item
-            label="Rate (optional)"
-            name="rate"
-            extra={autoOn ? "Auto mode is ON. Turn it off to set a rate by hand." : undefined}
-          >
-            <Input placeholder="e.g., 45.50" disabled={autoOn} />
-          </Form.Item>
-          <Form.Item label="Show to Free users" name="showToFree" valuePropName="checked">
-            <Switch />
-          </Form.Item>
-        </Form>
-      </Modal>
+        <Input disabled={lockName} placeholder="e.g., Iron scrap" />
+      </Form.Item>
+    )}
+
+    {!editing && category === "other" && (
+      <Form.Item label="Type (optional)" name="type" rules={[{ max: 30, message: "Up to 30 characters" }]}>
+        <Input placeholder="e.g., Heavy melting" />
+      </Form.Item>
+    )}
+
+    <Form.Item label="Unit" name="unit">
+      <Select
+        disabled={lockName}
+        options={[
+          { value: "kg", label: "kg" },
+          { value: "tonne", label: "tonne" },
+        ]}
+      />
+    </Form.Item>
+
+    <Form.Item
+      label="Rate (optional)"
+      name="rate"
+      extra={autoOn ? "Auto mode is ON. Turn it off to set a rate by hand." : undefined}
+    >
+      <Input placeholder="e.g., 45.50" disabled={autoOn} />
+    </Form.Item>
+
+    <Form.Item label="Show to Free users" name="showToFree" valuePropName="checked">
+      <Switch />
+    </Form.Item>
+  </Form>
+</Modal>
 
     </Card>
   );

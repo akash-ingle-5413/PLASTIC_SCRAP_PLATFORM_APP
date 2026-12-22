@@ -16,6 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useUser } from '../../context/UserContext';
 import { userFetch } from '../../api/userApi';
+import { useProductNames } from '../../hooks/useProductNames';
 import { priceText, qtyText, timeAgo } from '../../utils/format';
 import LatestNews from '../../components/LatestNews';
 
@@ -83,6 +84,7 @@ function formatMaskedRate(rate: number, isSubscriber: boolean): string {
 export default function HomeScreen() {
   const router = useRouter();
   const { currentUser, isSubscriber, planExpiry, syncUserFromServer } = useUser();
+  const productNames = useProductNames(currentUser?.token);
   const token = currentUser?.token;
 
   const [offers, setOffers] = useState<LatestOffer[]>([]);
@@ -146,15 +148,15 @@ const [adWidth, setAdWidth] = useState(0);
   }, [ads.length, adWidth]);
 
 const materialFilters = [
-    'All',
-    ...Array.from(
-      new Set(
-        [...rates.map((r) => r.polymer), ...offers.map((o) => o.polymer)]
-          .map((name) => (name ?? '').trim())
-          .filter(Boolean)
-      )
-    ).sort((a, b) => a.localeCompare(b)),
-  ];
+  'All',
+  ...Array.from(
+    new Set(
+      [...productNames, ...rates.map((r) => r.polymer), ...offers.map((o) => o.polymer)]
+        .map((name) => (name ?? '').trim())
+        .filter(Boolean)
+    )
+  ).sort((a, b) => a.localeCompare(b)),
+];
 
   const matchesMaterial = (polymer?: string | null) =>
     selectedMaterial === 'All' ||

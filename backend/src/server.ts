@@ -4222,14 +4222,53 @@ app.get('/api/admin/rates', async (_req: Request, res: Response) => {
 });
 
 // Admin: add a new product rate row (other category)
+// Admin: choices for the Add Product form (your fixed lists + anything already added as plastic)
+app.get('/api/admin/rates/options', async (_req: Request, res: Response) => {
+  try {
+    const fromRates = async (column: 'polymer' | 'product_form' | 'grade'): Promise<string[]> => {
+      const [rows] = await db.query<RowDataPacket[]>(
+        `SELECT DISTINCT TRIM(${column}) AS v FROM rate_items
+         WHERE category = 'plastic' AND ${column} IS NOT NULL AND TRIM(${column}) NOT IN ('', '-')
+         ORDER BY v`
+      );
+      return rows.map((r) => String(r.v));
+    };
+    const merge = (base: string[], extra: string[]) => {
+      const seen = new Set(base.map((b) => b.toLowerCase()));
+      return [...base, ...extra.filter((e) => !seen.has(e.toLowerCase()))];
+    };
+    res.json({
+      polymers: merge(OFFER_OPTIONS.polymers, await fromRates('polymer')),
+      productForms: merge(OFFER_OPTIONS.productForms, await fromRates('product_form')),
+      grades: merge(OFFER_OPTIONS.grades, await fromRates('grade')),
+    });
+  } catch (err) {
+    console.error('Rate options failed:', err);
+    res.status(500).json({ message: 'Could not load the product choices.' });
+  }
+});
+
+// Admin: add a product. Category "plastic" (polymer, form, grade) or "other" (name, type).
 app.post('/api/admin/rates', async (req: Request, res: Response) => {
-  const name = String(req.body?.name ?? '').trim();
+  const category = req.body?.category === 'plastic' ? 'plastic' : 'other';
   const unit = req.body?.unit === 'tonne' ? 'tonne' : 'kg';
-  const showToFree = req.body?.showToFree === true || req.body?.show_to_free === 1 || req.body?.show_to_free === true ? 1 : 0;
+  const showToFree =
+    req.body?.showToFree === true || req.body?.show_to_free === 1 || req.body?.show_to_free === true ? 1 : 0;
   const rateText = String(req.body?.rate ?? '').trim();
 
-  if (name.length < 2 || name.length > 30) {
-    res.status(400).json({ message: 'Product name must be 2 to 30 characters.' });
+  const text = (v: unknown) => String(v ?? '').trim();
+  let polymer = category === 'plastic' ? text(req.body?.polymer) : text(req.body?.name);
+  let productForm = category === 'plastic' ? text(req.body?.productForm) : text(req.body?.type);
+  let grade = category === 'plastic' ? text(req.body?.grade) : '';
+
+  if (polymer.length < 2 || polymer.length > 30) {
+    res.status(400).json({
+      message: category === 'plastic' ? 'Polymer must be 2 to 30 characters.' : 'Product name must be 2 to 30 characters.',
+    });
+    return;
+  }
+  if (productForm.length > 30 || grade.length > 30) {
+    res.status(400).json({ message: 'Product form, type and grade can be up to 30 characters.' });
     return;
   }
 
@@ -4243,13 +4282,42 @@ app.post('/api/admin/rates', async (req: Request, res: Response) => {
   }
 
   try {
+    // Plastic: keep the spelling that already exists ("hdpe" becomes "HDPE")
+    if (category === 'plastic') {
+      const known = async (
+        column: 'polymer' | 'product_form' | 'grade',
+        value: string,
+        defaults: string[]
+      ): Promise<string> => {
+        if (!value) return '-';
+        const [rows] = await db.query<RowDataPacket[]>(
+          `SELECT ${column} AS v FROM rate_items
+           WHERE category = 'plastic' AND LOWER(TRIM(${column})) = LOWER(?) LIMIT 1`,
+          [value]
+        );
+        if (rows[0]?.v) return String(rows[0].v);
+        return defaults.find((d) => d.toLowerCase() === value.toLowerCase()) ?? value;
+      };
+      polymer = await known('polymer', polymer, OFFER_OPTIONS.polymers);
+      productForm = await known('product_form', productForm, OFFER_OPTIONS.productForms);
+      grade = await known('grade', grade, OFFER_OPTIONS.grades);
+    } else {
+      productForm = productForm || '-';
+      grade = '-';
+    }
+
     const [result] = await db.query<ResultSetHeader>(
       `INSERT INTO rate_items
         (category, unit, polymer, product_form, grade, show_to_free, active, current_rate, previous_rate, updated_at)
-       VALUES ('other', ?, ?, '-', '-', ?, 1, ?, NULL, ?)`,
-      [name, name, showToFree, currentRate, currentRate !== null ? new Date() : null]
+       VALUES (?, ?, ?, ?, ?, ?, 1, ?, NULL, ?)`,
+      [category, unit, polymer, productForm, grade, showToFree, currentRate, currentRate !== null ? new Date() : null]
     );
-    addAuditLog(`Added rate item #${result.insertId} (${name})`, `${unit}, free=${showToFree}`, res.locals.admin.name);
+    const label = [polymer, productForm, grade].filter((p) => p && p !== '-').join(' - ');
+    addAuditLog(
+      `Added ${category} rate item #${result.insertId} (${label})`,
+      `${unit}, free=${showToFree}`,
+      res.locals.admin.name
+    );
     res.json({ message: 'Rate item added.', id: result.insertId });
   } catch (err: any) {
     if (err?.code === 'ER_DUP_ENTRY') {

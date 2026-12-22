@@ -51,10 +51,26 @@ export async function toggleRateFreeAccess(id: number, show: boolean) {
 }
 
 export interface RatePayload {
+  category?: "plastic" | "other";
   name: string;
+  polymer?: string;
+  productForm?: string;
+  grade?: string;
+  type?: string;
   unit: "kg" | "tonne";
   rate: string;
   showToFree: boolean;
+}
+
+export interface RateOptions {
+  polymers: string[];
+  productForms: string[];
+  grades: string[];
+}
+
+export async function fetchRateOptions(): Promise<RateOptions> {
+  const res = await api.get("/admin/rates/options");
+  return res.data;
 }
 
 export async function createRateItem(payload: RatePayload) {

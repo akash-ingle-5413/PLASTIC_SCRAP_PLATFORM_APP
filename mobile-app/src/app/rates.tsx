@@ -12,6 +12,7 @@ import {
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useUser } from '../context/UserContext';
 import { userFetch } from '../api/userApi';
+import { useProductNames } from '../hooks/useProductNames';
 
 type Rate = {
   id: number;
@@ -31,6 +32,7 @@ export default function RatesScreen() {
   const router = useRouter();
   const { currentUser } = useUser();
   const token = currentUser?.token;
+  const productNames = useProductNames(token);
 
   const [rates, setRates] = useState<Rate[]>([]);
   const [isSubscriber, setIsSubscriber] = useState(false);
@@ -79,7 +81,12 @@ export default function RatesScreen() {
     }
   };
 
-  const polymers = ['All', ...Array.from(new Set(rates.map((r) => r.polymer)))];
+  const polymers = [
+  'All',
+  ...Array.from(new Set([...productNames, ...rates.map((r) => r.polymer)])).sort((a, b) =>
+    a.localeCompare(b)
+  ),
+];
   const visible = rates.filter((r) => polymer === 'All' || r.polymer === polymer);
 
   const changeText = (r: Rate) =>
