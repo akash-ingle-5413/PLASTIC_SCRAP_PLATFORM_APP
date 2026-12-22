@@ -57,4 +57,4 @@ jobs:
 
       - name: Restart SCRAP backend
         run: |
-          ssh root@188.241.187.228 'cd /opt/apps/scrap/backend && npm ci && pm2 restart scrap-backend --update-env && curl --fail --silent http://127.0.0.1:4000/api/health'
+          ssh root@188.241.187.228 'cd /opt/apps/scrap/backend && npm ci && pm2 restart scrap-backend --update-env && for i in $(seq 1 15); do if curl --fail --silent http://127.0.0.1:4000/api/health; then exit 0; fi; sleep 2; done; exit 1'
