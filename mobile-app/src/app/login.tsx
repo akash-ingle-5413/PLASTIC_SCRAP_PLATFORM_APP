@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
   KeyboardAvoidingView,
   ScrollView,
   StyleSheet,
@@ -80,7 +81,12 @@ export default function LoginScreen() {
       contentContainerStyle={styles.screen}
       keyboardShouldPersistTaps="handled"
     >
-      <Text style={styles.title}>Plastic Scrap Login</Text>
+      <Image
+        source={require('../assets/images/scrapwala-logo.png')}
+        style={styles.logo}
+        resizeMode="contain"
+      />
+      <Text style={styles.title}>ScrapWala</Text>
       <Text style={styles.subtitle}>Sign in with your mobile number and 6-digit PIN</Text>
 
       <Text style={styles.label}>Mobile Number</Text>
@@ -142,8 +148,16 @@ const GREEN = '#1B7F4B';
 
 const styles = StyleSheet.create({
   screen: { flexGrow: 1, backgroundColor: '#F6F8F7', padding: 20, justifyContent: 'center' },
-  title: { fontSize: 24, fontWeight: '700', color: GREEN, marginBottom: 6 },
-  subtitle: { fontSize: 13, color: '#555', marginBottom: 20 },
+  logo: {
+    width: 96,
+    height: 96,
+    borderRadius: 48,
+    alignSelf: 'center',
+    marginBottom: 12,
+    backgroundColor: '#FFF',
+  },
+  title: { fontSize: 26, fontWeight: '700', color: GREEN, marginBottom: 6, textAlign: 'center' },
+  subtitle: { fontSize: 13, color: '#555', marginBottom: 20, textAlign: 'center' },
   label: { fontSize: 13, fontWeight: '600', color: '#222', marginBottom: 6 },
   input: {
     backgroundColor: '#FFF',

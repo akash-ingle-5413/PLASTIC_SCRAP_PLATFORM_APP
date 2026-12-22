@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'rea
 import {
   ActivityIndicator,
   Alert,
+  Image,
   Linking,
   RefreshControl,
   ScrollView,
@@ -184,7 +185,12 @@ const materialFilters = [
       <View style={styles.header}>
         <View style={styles.headerLeft}>
           <View style={styles.titleRow}>
-            <Text style={styles.brandTitle}>Plastic Scrap</Text>
+            <Image
+              source={require('../../../assets/images/scrapwala-logo.png')}
+              style={styles.brandLogo}
+              resizeMode="contain"
+            />
+            <Text style={styles.brandTitle}>ScrapWala</Text>
             {isSubscriber ? (
               <View style={styles.proHeaderBadge}>
                 <Ionicons name="star" size={11} color="#78350F" />
@@ -499,6 +505,7 @@ const styles = StyleSheet.create({
   },
   plansChipText: { color: '#FFF', fontSize: 12, fontWeight: '700' },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  brandLogo: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#FFF' },
   brandTitle: { fontSize: 22, fontWeight: '700', color: GREEN },
   proHeaderBadge: {
     flexDirection: 'row',

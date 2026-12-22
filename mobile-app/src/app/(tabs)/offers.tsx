@@ -548,7 +548,7 @@ export default function OffersScreen() {
           `Hello ${d.name}, I saw your ${d.offerType.toUpperCase()} offer for ${d.polymer} (${qtyText(
             d.quantity,
             d.unit
-          )}) on Plastic Scrap Platform.`
+          )}) on ScrapWala.`
         );
         Linking.openURL(`https://wa.me/91${d.mobile}?text=${message}`).catch(() =>
           Alert.alert('Error', 'Unable to open WhatsApp on this device.')

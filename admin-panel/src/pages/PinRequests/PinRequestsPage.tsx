@@ -61,7 +61,7 @@ export default function PinRequestsPage() {
 
   const buildWhatsappLink = (mobile: string, pin: string) => {
     const text =
-      `Hello, your PIN has been reset by the Plastic Scrap Platform admin.\n` +
+      `Hello, your PIN has been reset by the ScrapWala admin.\n` +
       `Your temporary PIN is: ${pin}\n` +
       `Please log in with this temporary PIN. The app will then ask you to set your own new PIN.\n` +
       `Do not share this PIN with anyone.`;

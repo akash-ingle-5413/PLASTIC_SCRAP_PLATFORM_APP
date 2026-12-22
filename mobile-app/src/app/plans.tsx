@@ -142,7 +142,7 @@ export default function UserPlansScreen() {
           order_id: order.orderId,
           amount: order.amount, // in paise
           currency: order.currency,
-          name: 'Plastic Scrap Platform',
+          name: 'ScrapWala',
           description: `${order.planName} plan`,
           prefill: order.prefill,
           theme: { color: GREEN },
