@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -51,8 +52,13 @@ export default function AdminLoginScreen() {
             behavior="padding"
     >
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+        <Image
+          source={require('../../assets/images/scrapwala-logo.png')}
+          style={styles.logo}
+          resizeMode="contain"
+        />
         <Text style={styles.title}>Admin Login</Text>
-        <Text style={styles.subtitle}>CodeOne team only</Text>
+        <Text style={styles.subtitle}>ScrapWala • CodeOne team only</Text>
 
         <Text style={styles.label}>Email Address</Text>
         <TextInput
@@ -104,6 +110,14 @@ const GREEN = '#1B7F4B';
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: '#FFFFFF' },
    container: { flexGrow: 1, justifyContent: 'center', padding: 24, paddingBottom: 120 },
+  logo: {
+    width: 84,
+    height: 84,
+    borderRadius: 42,
+    alignSelf: 'center',
+    marginBottom: 10,
+    backgroundColor: '#FFF',
+  },
   title: { fontSize: 26, fontWeight: '700', color: GREEN, textAlign: 'center' },
   subtitle: { fontSize: 14, color: '#666', textAlign: 'center', marginBottom: 20 },
   label: { fontSize: 14, fontWeight: '600', color: '#222', marginBottom: 6, marginTop: 14 },

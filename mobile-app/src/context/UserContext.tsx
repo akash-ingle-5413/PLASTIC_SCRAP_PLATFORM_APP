@@ -15,11 +15,43 @@ Notifications.setNotificationHandler({
   }),
 });
 
-// Replace with your PC's Wi-Fi IPv4 (from `ipconfig`) when testing on a physical phone,
-// e.g. 'http://192.168.1.42:4000/api', or 'http://10.0.2.2:4000/api' on Android Emulator.
-// export const API_BASE_URL = 'http://192.168.1.38:4000/api';
-// export const API_BASE_URL = 'http://192.168.1.41:4000/api';
-export const API_BASE_URL = 'https://scrap.codeone.in/api';// Lets userApi.ts log the user out when the server says "opened on another phone"
+const PRODUCTION_API_BASE_URL = 'https://scrap.codeone.in/api';
+const LOCAL_BACKEND_PORT = 4000;
+
+function resolveApiBaseUrl(): string {
+  // Set via eas.json (preview/production) or a local .env override (EXPO_PUBLIC_API_BASE_URL).
+  const envUrl = process.env.EXPO_PUBLIC_API_BASE_URL?.trim();
+  if (envUrl) {
+    return envUrl.replace(/\/+$/, '');
+  }
+
+  // Local Expo testing (Expo Go / dev client / expo start)
+  if (__DEV__) {
+    if (Platform.OS === 'web') {
+      const webHost =
+        typeof window !== 'undefined' && window.location?.hostname
+          ? window.location.hostname
+          : 'localhost';
+      return `http://${webHost}:${LOCAL_BACKEND_PORT}/api`;
+    }
+
+    const hostUri = Constants.expoConfig?.hostUri;
+    const devHost = hostUri?.replace(/^https?:\/\//, '').split(':')[0];
+    if (devHost) {
+      return `http://${devHost}:${LOCAL_BACKEND_PORT}/api`;
+    }
+
+    return Platform.OS === 'android'
+      ? `http://10.0.2.2:${LOCAL_BACKEND_PORT}/api`
+      : `http://localhost:${LOCAL_BACKEND_PORT}/api`;
+  }
+
+  // Fallback for release/preview/production builds
+  return PRODUCTION_API_BASE_URL;
+}
+
+export const API_BASE_URL = resolveApiBaseUrl();
+// Lets userApi.ts log the user out when the server says "opened on another phone"
 export const authEvents: { onLoggedOut: (() => void) | null } = { onLoggedOut: null };
 export interface ActiveUser {
   id: string;

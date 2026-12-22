@@ -66,10 +66,24 @@ export default function AdminLayout() {
           padding: 16,
           fontSize: 18,
           fontWeight: 600,
-          textAlign: "center",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 10,
         }}
       >
-        Plastic Scrap Admin
+        <img
+          src="/scrapwala-logo.png"
+          alt="ScrapWala"
+          style={{
+            width: 34,
+            height: 34,
+            borderRadius: "50%",
+            background: "#fff",
+            objectFit: "contain",
+          }}
+        />
+        <span>ScrapWala Admin</span>
       </div>
       <Menu
         theme="dark"

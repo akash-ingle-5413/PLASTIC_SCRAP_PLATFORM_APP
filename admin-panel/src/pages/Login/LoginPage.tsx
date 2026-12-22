@@ -37,8 +37,20 @@ export default function LoginPage() {
       }}
     >
       <Card style={{ width: 380 }}>
-        <Typography.Title level={3} style={{ textAlign: "center" }}>
-          Admin Login
+        <div style={{ textAlign: "center", marginBottom: 12 }}>
+          <img
+            src="/scrapwala-logo.png"
+            alt="ScrapWala"
+            style={{
+              width: 80,
+              height: 80,
+              borderRadius: "50%",
+              objectFit: "contain",
+            }}
+          />
+        </div>
+        <Typography.Title level={3} style={{ textAlign: "center", marginTop: 0 }}>
+          ScrapWala Admin Login
         </Typography.Title>
         <Form layout="vertical" onFinish={onFinish}>
           <Form.Item
