@@ -19,7 +19,7 @@ Notifications.setNotificationHandler({
 // e.g. 'http://192.168.1.42:4000/api', or 'http://10.0.2.2:4000/api' on Android Emulator.
 // export const API_BASE_URL = 'http://192.168.1.38:4000/api';
 // export const API_BASE_URL = 'http://192.168.1.41:4000/api';
-export const API_BASE_URL = 'http://192.168.1.50:4000/api';// Lets userApi.ts log the user out when the server says "opened on another phone"
+export const API_BASE_URL = 'http://192.168.1.41:4000/api';// Lets userApi.ts log the user out when the server says "opened on another phone"
 export const authEvents: { onLoggedOut: (() => void) | null } = { onLoggedOut: null };
 export interface ActiveUser {
   id: string;

@@ -163,14 +163,15 @@ export default function OtherPostForm({ options, onBack, editId, initial, onSave
   return;
 }
 
-      Alert.alert(
-        editId ? 'Offer Updated' : 'Offer Published',
-        (data?.note ?? (editId ? 'Your changes are live.' : 'Your offer is now live.')) + photoNote,
-        [
-          { text: 'My Posts', onPress: () => router.push('/(tabs)/my-posts') },
-          { text: 'OK', onPress: onBack },
-        ]
-      );
+Alert.alert(
+  'Offer Published',
+  (data?.note ?? 'Your offer is now live.') + photoNote + '\n\nDo you want to post another offer?',
+  [
+    { text: 'No', style: 'cancel', onPress: onBack },
+    { text: 'Yes' },
+  ],
+  { cancelable: false }
+);
     } catch (err: any) {
       Alert.alert('Could Not Save', err.message || 'Please try again.');
     } finally {

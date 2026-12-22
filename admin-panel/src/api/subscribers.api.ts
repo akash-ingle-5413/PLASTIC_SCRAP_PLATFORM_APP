@@ -53,8 +53,8 @@ export const fetchSubscribers = async (search: string) => {
   return res.data.subscribers;
 };
 
-export const givePlanDays = (id: number, days: number) =>
-  api.post(`/admin/subscribers/${id}/plan`, { days });
+export const givePlanDays = (id: number, days: number, planId?: number) =>
+  api.post(`/admin/subscribers/${id}/plan`, { days, planId });
 
 export const blockSubscriber = (id: number, reason: string) =>
   api.post(`/admin/subscribers/${id}/block`, { reason });

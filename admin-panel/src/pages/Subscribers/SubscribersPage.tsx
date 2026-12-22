@@ -29,6 +29,7 @@ import {
 } from "../../api/subscribers.api";
 import type { Subscriber } from "../../api/subscribers.api";
 import StatusTag from "../../components/StatusTag";
+import { fetchPlans } from "../../api/plans.api";
 
 const errText = (err: any) =>
   err?.response?.data?.message || err?.response?.data?.error || "Action failed. Check the backend.";
@@ -57,6 +58,17 @@ export default function SubscribersPage() {
 
   const [extendUser, setExtendUser] = useState<Subscriber | null>(null);
   const [days, setDays] = useState<number>(30);
+
+  const [planId, setPlanId] = useState<number | undefined>();
+const plansQ = useQuery({ queryKey: ["admin-plans"], queryFn: fetchPlans });
+const paidPlans = (plansQ.data?.plans ?? []).filter((p) => !p.isFree && p.isActive);
+
+const openExtend = (u: Subscriber) => {
+  const pick = paidPlans.find((p) => p.name === u.plan_name) ?? paidPlans[0];
+  setPlanId(pick?.id);
+  setDays(Math.min(pick?.durationDays ?? 30, 365));
+  setExtendUser(u);
+};
 
   const [blockUser, setBlockUser] = useState<Subscriber | null>(null);
   const [blockReason, setBlockReason] = useState("");
@@ -103,12 +115,21 @@ export default function SubscribersPage() {
     }
   };
 
-  const handleExtend = async () => {
-    if (!extendUser) return;
-    await runAction(() => givePlanDays(extendUser.id, days), `Plan extended by ${days} days`);
-    setExtendUser(null);
-    setDays(30);
-  };
+ const handleExtend = async () => {
+  if (!extendUser) return;
+  if (!planId) {
+    message.error("Choose a plan");
+    return;
+  }
+  const planName = paidPlans.find((p) => p.id === planId)?.name ?? "Plan";
+  await runAction(
+    () => givePlanDays(extendUser.id, days, planId),
+    `${planName} given for ${days} days`
+  );
+  setExtendUser(null);
+  setDays(30);
+  setPlanId(undefined);
+};
 
   const handleBlock = async () => {
     if (!blockUser) return;
@@ -220,7 +241,7 @@ export default function SubscribersPage() {
           <Button size="small" onClick={() => navigate(`/subscribers/${u.id}`)}>
            View
           </Button>
-          <Button size="small" type="primary" onClick={() => setExtendUser(u)}>
+          <Button size="small" type="primary" onClick={() => openExtend(u)}>
             Extend Pro
           </Button>
 
@@ -305,23 +326,38 @@ export default function SubscribersPage() {
         pagination={{ pageSize: 10 }}
       />
 
-      {/* Extend plan */}
-      <Modal
-        title={`Extend Pro: ${extendUser?.firm_name ?? ""}`}
-        open={!!extendUser}
-        onOk={handleExtend}
-        onCancel={() => setExtendUser(null)}
-        okText="Extend"
-      >
-        <p>Number of days to add (1 to 365):</p>
-        <InputNumber
-          min={1}
-          max={365}
-          value={days}
-          onChange={(v) => setDays(v ?? 30)}
-          style={{ width: "100%" }}
-        />
-      </Modal>
+      {/* Give / extend plan */}
+<Modal
+  title={`Give plan: ${extendUser?.firm_name ?? ""}`}
+  open={!!extendUser}
+  onOk={handleExtend}
+  onCancel={() => setExtendUser(null)}
+  okText="Give plan"
+>
+  <p>Plan:</p>
+  {paidPlans.length === 0 ? (
+    <p>No paid plan is available. Create one on the Plans page first.</p>
+  ) : (
+    <Select
+      value={planId}
+      onChange={(v) => {
+        setPlanId(v);
+        const p = paidPlans.find((x) => x.id === v);
+        if (p) setDays(Math.min(p.durationDays, 365));
+      }}
+      options={paidPlans.map((p) => ({ value: p.id, label: p.name }))}
+      style={{ width: "100%", marginBottom: 12 }}
+    />
+  )}
+  <p>Number of days to add (1 to 365):</p>
+  <InputNumber
+    min={1}
+    max={365}
+    value={days}
+    onChange={(v) => setDays(v ?? 30)}
+    style={{ width: "100%" }}
+  />
+</Modal>
 
       {/* Remove (block) with reason */}
       <Modal

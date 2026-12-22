@@ -4035,7 +4035,6 @@ app.get('/api/admin/stats', async (_req: Request, res: Response) => {
   }
 });
 
-// Admin: give or remove a plan (temporary until real plans and payment exist)
 app.post('/api/admin/subscribers/:id/plan', async (req: Request, res: Response) => {
   const days = Number(req.body?.days);
   if (!Number.isInteger(days) || days < 0 || days > 365) {
@@ -4045,7 +4044,7 @@ app.post('/api/admin/subscribers/:id/plan', async (req: Request, res: Response) 
 
   try {
     const [rows] = await db.query<RowDataPacket[]>(
-      "SELECT id, firm_name, mobile FROM users WHERE id = ? AND account_type = 'subscriber' LIMIT 1",
+      "SELECT id, firm_name, mobile, plan_id FROM users WHERE id = ? AND account_type = 'subscriber' LIMIT 1",
       [req.params.id]
     );
     const user = rows[0];
@@ -4056,16 +4055,38 @@ app.post('/api/admin/subscribers/:id/plan', async (req: Request, res: Response) 
 
     if (days === 0) {
       await db.query('UPDATE users SET plan_expires_at = NULL WHERE id = ?', [user.id]);
-    } else {
-      await db.query(
-        `UPDATE users
-         SET plan_expires_at = DATE_ADD(GREATEST(COALESCE(plan_expires_at, NOW()), NOW()), INTERVAL ? DAY)
-         WHERE id = ?`,
-        [days, user.id]
-      );
+      addAuditLog('Removed plan (back to Free)', `${user.firm_name} (${user.mobile})`, res.locals.admin.name);
+      res.json({ message: 'Plan updated.' });
+      return;
     }
+
+    // Which plan to give. If none is sent, keep the plan the user already has.
+    let planId = Number(req.body?.planId);
+    if (!Number.isInteger(planId) || planId <= 0) planId = Number(user.plan_id);
+
+    const [planRows] = await db.query<RowDataPacket[]>(
+      'SELECT id, name, is_free, is_active FROM plans WHERE id = ? LIMIT 1',
+      [planId]
+    );
+    const plan = planRows[0];
+    if (!plan || plan.is_free) {
+      res.status(400).json({ message: 'Choose a paid plan to give.' });
+      return;
+    }
+    if (!plan.is_active) {
+      res.status(400).json({ message: 'This plan was removed. Restore it or choose another plan.' });
+      return;
+    }
+
+    await db.query(
+      `UPDATE users
+       SET plan_id = ?,
+           plan_expires_at = DATE_ADD(GREATEST(COALESCE(plan_expires_at, NOW()), NOW()), INTERVAL ? DAY)
+       WHERE id = ?`,
+      [plan.id, days, user.id]
+    );
     addAuditLog(
-      days === 0 ? 'Removed plan (back to Free)' : `Gave plan for ${days} days`,
+      `Gave "${plan.name}" plan for ${days} days`,
       `${user.firm_name} (${user.mobile})`,
       res.locals.admin.name
     );

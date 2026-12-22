@@ -194,10 +194,15 @@ export default function PostOfferScreen() {
       setNotes('');
       setErrors({});
 
-      Alert.alert('Offer Published', data.note ?? 'Your offer is now live.', [
-        { text: 'My Posts', onPress: () => router.push('/(tabs)/my-posts') },
-        { text: 'OK' },
-      ]);
+Alert.alert(
+  'Offer Published',
+  `${data.note ?? 'Your offer is now live.'}\n\nDo you want to post another offer?`,
+  [
+    { text: 'No', style: 'cancel', onPress: () => setMode('choose') },
+    { text: 'Yes' },
+  ],
+  { cancelable: false }
+);
     } catch (err: any) {
       Alert.alert('Could Not Post', err.message || 'Please try again.');
     } finally {
