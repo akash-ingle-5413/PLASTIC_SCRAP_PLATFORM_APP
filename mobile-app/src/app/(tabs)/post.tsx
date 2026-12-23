@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -105,6 +105,7 @@ export default function PostOfferScreen() {
   const [errors, setErrors] = useState<PostErrors>({});
   const [mode, setMode] = useState<'choose' | 'plastic' | 'other'>('choose');
   const [photos, setPhotos] = useState<string[]>([]);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   // Load the dropdown lists and the user's offer limit
   useEffect(() => {
@@ -196,10 +197,13 @@ export default function PostOfferScreen() {
 
 Alert.alert(
   'Offer Published',
-  `${data.note ?? 'Your offer is now live.'}\n\nDo you want to post another offer?`,
+  `${data.note ?? 'Your offer is now live.'}${photoNote}\n\nDo you want to post another offer?`,
   [
     { text: 'No', style: 'cancel', onPress: () => setMode('choose') },
-    { text: 'Yes' },
+    {
+      text: 'Yes',
+      onPress: () => scrollRef.current?.scrollTo({ y: 0, animated: true }),
+    },
   ],
   { cancelable: false }
 );
@@ -254,7 +258,7 @@ Alert.alert(
       style={styles.flex}
             behavior="padding"
     >
-      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+      <ScrollView ref={scrollRef} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <TouchableOpacity onPress={() => setMode('choose')}>
           <Text style={styles.backText}>← Change product type</Text>
         </TouchableOpacity>

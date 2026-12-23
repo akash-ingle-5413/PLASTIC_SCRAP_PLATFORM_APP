@@ -6,6 +6,7 @@ import {
   KeyboardAvoidingView,
   Modal,
   Platform,
+  ScrollView,
   StyleSheet,
   Switch,
   Text,
@@ -49,19 +50,62 @@ export default function AdminRatesScreen() {
   const [prodUnit, setProdUnit] = useState<'kg' | 'tonne'>('kg');
   const [prodRate, setProdRate] = useState('');
   const [prodFree, setProdFree] = useState(false);
+  const [prodCategory, setProdCategory] = useState<'plastic' | 'other'>('plastic');
+const [prodPolymer, setProdPolymer] = useState('');
+const [prodForm, setProdForm] = useState('');
+const [prodGrade, setProdGrade] = useState('');
+const [prodType, setProdType] = useState('');
+const [rateOptions, setRateOptions] = useState<{
+  polymers: string[];
+  productForms: string[];
+  grades: string[];
+}>({ polymers: [], productForms: [], grades: [] });
   const [submittingForm, setSubmittingForm] = useState(false);
   const [autoOn, setAutoOn] = useState(false);
 const [autoInfo, setAutoInfo] = useState('');
 const [autoBusy, setAutoBusy] = useState(false);
 
-  const openAddModal = () => {
-    setEditingItem(null);
-    setProdName('');
-    setProdUnit('kg');
-    setProdRate('');
-    setProdFree(false);
-    setModalOpen(true);
-  };
+const loadOptions = async () => {
+  try {
+    const o = await adminFetch<{ polymers: string[]; productForms: string[]; grades: string[] }>(
+      '/admin/rates/options'
+    );
+    setRateOptions(o);
+  } catch {
+    // the dialog still works by typing
+  }
+};
+
+// Tap a suggestion to fill the box
+const renderSuggestions = (list: string[], value: string, onPick: (v: string) => void) => {
+  const q = value.trim().toLowerCase();
+  const shown = list.filter((x) => x.toLowerCase().includes(q) && x.toLowerCase() !== q).slice(0, 8);
+  if (shown.length === 0) return null;
+  return (
+    <View style={styles.suggestRow}>
+      {shown.map((x) => (
+        <TouchableOpacity key={x} style={styles.suggestChip} onPress={() => onPick(x)}>
+          <Text style={styles.suggestText}>{x}</Text>
+        </TouchableOpacity>
+      ))}
+    </View>
+  );
+};
+
+const openAddModal = () => {
+  setEditingItem(null);
+  setProdCategory('plastic');
+  setProdPolymer('');
+  setProdForm('');
+  setProdGrade('');
+  setProdType('');
+  setProdName('');
+  setProdUnit('kg');
+  setProdRate('');
+  setProdFree(false);
+  loadOptions();
+  setModalOpen(true);
+};
 
   const openEditModal = (item: Item) => {
     setEditingItem(item);
@@ -72,51 +116,77 @@ const [autoBusy, setAutoBusy] = useState(false);
     setModalOpen(true);
   };
 
-  const saveProductRate = async () => {
-    const isOther = !editingItem || editingItem.category === 'other';
-    const cleanName = prodName.trim();
-    const cleanRate = prodRate.trim();
+const saveProductRate = async () => {
+  const adding = !editingItem;
+  const addingPlastic = adding && prodCategory === 'plastic';
+  const isOther = !editingItem || editingItem.category === 'other';
+  const cleanName = prodName.trim();
+  const cleanRate = prodRate.trim();
 
-    if (isOther && (cleanName.length < 2 || cleanName.length > 30)) {
-      Alert.alert('Check name', 'Product name must be 2 to 30 characters.');
+  if (addingPlastic) {
+    const p = prodPolymer.trim();
+    if (p.length < 2 || p.length > 30) {
+      Alert.alert('Check polymer', 'Polymer must be 2 to 30 characters.');
       return;
     }
-    if (cleanRate && !isValid(cleanRate)) {
-      Alert.alert('Check rate', 'Rate must be more than 0 (up to 2 decimals).');
+    if (prodForm.trim().length > 30 || prodGrade.trim().length > 30) {
+      Alert.alert('Check fields', 'Product form and grade can be up to 30 characters.');
       return;
     }
+  } else if (isOther && (cleanName.length < 2 || cleanName.length > 30)) {
+    Alert.alert('Check name', 'Product name must be 2 to 30 characters.');
+    return;
+  }
+  if (adding && !addingPlastic && prodType.trim().length > 30) {
+    Alert.alert('Check type', 'Type can be up to 30 characters.');
+    return;
+  }
+  if (cleanRate && !isValid(cleanRate)) {
+    Alert.alert('Check rate', 'Rate must be more than 0 (up to 2 decimals).');
+    return;
+  }
 
-    try {
-      setSubmittingForm(true);
-      if (editingItem) {
-        await adminFetch(`/admin/rates/${editingItem.id}`, {
-          method: 'PUT',
-          body: JSON.stringify({
-            ...(isOther ? { name: cleanName } : {}),
-            unit: prodUnit,
-            rate: autoOn ? undefined : cleanRate || undefined,
-            showToFree: prodFree,
-          }),
-        });
-      } else {
-        await adminFetch('/admin/rates', {
-          method: 'POST',
-          body: JSON.stringify({
-            name: cleanName,
-            unit: prodUnit,
-           rate: autoOn ? undefined : cleanRate || undefined,
-            showToFree: prodFree,
-          }),
-        });
-      }
-      setModalOpen(false);
-      load();
-    } catch (err: any) {
-      Alert.alert('Failed', err.message || 'Could not save rate item.');
-    } finally {
-      setSubmittingForm(false);
+  try {
+    setSubmittingForm(true);
+    if (editingItem) {
+      await adminFetch(`/admin/rates/${editingItem.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          ...(isOther ? { name: cleanName } : {}),
+          unit: prodUnit,
+          rate: autoOn ? undefined : cleanRate || undefined,
+          showToFree: prodFree,
+        }),
+      });
+    } else {
+      const common = {
+        unit: prodUnit,
+        rate: autoOn ? undefined : cleanRate || undefined,
+        showToFree: prodFree,
+      };
+      await adminFetch('/admin/rates', {
+        method: 'POST',
+        body: JSON.stringify(
+          addingPlastic
+            ? {
+                category: 'plastic',
+                polymer: prodPolymer.trim(),
+                productForm: prodForm.trim(),
+                grade: prodGrade.trim(),
+                ...common,
+              }
+            : { category: 'other', name: cleanName, type: prodType.trim(), ...common }
+        ),
+      });
     }
-  };
+    setModalOpen(false);
+    load();
+  } catch (err: any) {
+    Alert.alert('Failed', err.message || 'Could not save rate item.');
+  } finally {
+    setSubmittingForm(false);
+  }
+};
 
   const deleteRateItem = (item: Item) => {
     const label =
@@ -283,7 +353,9 @@ const fetchNow = async () => {
     const moved = item.current_rate !== null && v !== '' && Number(v) !== Number(item.current_rate);
     const isOther = item.category === 'other' || (item.product_form === '-' && item.grade === '-');
     const titleText = isOther
-      ? item.polymer
+     ? item.product_form && item.product_form !== '-'
+     ? `${item.polymer} · ${item.product_form}`
+      : item.polymer
       : item.product_form && item.product_form !== '-'
         ? `${item.polymer} · ${item.product_form}`
         : item.polymer;
@@ -363,11 +435,10 @@ ListHeaderComponent={
     <View style={styles.modeCard}>
       <View style={{ flex: 1 }}>
         <Text style={styles.modeTitle}>{autoOn ? 'Auto mode (API)' : 'Manual mode'}</Text>
-        <Text style={styles.sub}>
-          {autoOn
-            ? 'Rates update from the external API every 24 hours. Manual rate changes are locked.'
-            : 'Only you can change rates. The external API is stopped.'}
-        </Text>
+    <Text style={styles.note}>
+      Rates are entered by CodeOne. Do not copy them from another website without written
+      permission. Fields start with the last published rate. Change only what moved.
+    </Text>
         {autoInfo ? <Text style={styles.sub}>{autoInfo}</Text> : null}
         {autoOn && (
           <TouchableOpacity onPress={fetchNow} disabled={autoBusy}>
@@ -399,77 +470,142 @@ ListHeaderComponent={
         </>
       )}
 
-      <Modal visible={modalOpen} transparent animationType="slide" onRequestClose={() => setModalOpen(false)}>
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>
-              {editingItem
-                ? isEditingOther
-                  ? 'Edit Product Rate'
-                  : `Edit ${editingItem.polymer}`
-                : 'Add Product Rate'}
-            </Text>
+<Modal visible={modalOpen} transparent animationType="slide" onRequestClose={() => setModalOpen(false)}>
+  <View style={styles.modalBackdrop}>
+    <View style={styles.modalCard}>
+      <ScrollView keyboardShouldPersistTaps="handled">
+        <Text style={styles.modalTitle}>
+          {editingItem
+            ? isEditingOther
+              ? 'Edit Product Rate'
+              : `Edit ${editingItem.polymer}`
+            : 'Add Product Rate'}
+        </Text>
 
-            {isEditingOther ? (
-              <>
-                <Text style={styles.label}>Product Name</Text>
-                <TextInput
-                  style={styles.modalInput}
-                  placeholder="e.g. Copper Scrap, Iron HMS"
-                  value={prodName}
-                  onChangeText={setProdName}
-                  maxLength={30}
-                />
-              </>
-            ) : (
-              <Text style={styles.sub}>
-                {editingItem?.polymer} · {editingItem?.product_form} ({editingItem?.grade})
-              </Text>
-            )}
-
-            <Text style={styles.label}>Unit</Text>
+        {!editingItem && (
+          <>
+            <Text style={styles.label}>Category</Text>
             <View style={styles.unitRow}>
-              {(['kg', 'tonne'] as const).map((u) => (
+              {(['plastic', 'other'] as const).map((c) => (
                 <TouchableOpacity
-                  key={u}
-                  style={[styles.unitChip, prodUnit === u && styles.unitChipOn]}
-                  onPress={() => setProdUnit(u)}
+                  key={c}
+                  style={[styles.unitChip, prodCategory === c && styles.unitChipOn]}
+                  onPress={() => setProdCategory(c)}
                 >
-                  <Text style={[styles.unitText, prodUnit === u && styles.unitTextOn]}>{u}</Text>
+                  <Text style={[styles.unitText, prodCategory === c && styles.unitTextOn]}>
+                    {c === 'plastic' ? 'Plastic' : 'Other'}
+                  </Text>
                 </TouchableOpacity>
               ))}
             </View>
+          </>
+        )}
 
-            <Text style={styles.label}>Rate (₹ per {prodUnit})</Text>
+        {!editingItem && prodCategory === 'plastic' ? (
+          <>
+            <Text style={styles.label}>Polymer</Text>
             <TextInput
               style={styles.modalInput}
-              placeholder="0.00"
-              keyboardType="decimal-pad"
-              value={prodRate}
-              editable={!autoOn}
-              onChangeText={setProdRate}
+              placeholder="e.g. LDPE"
+              value={prodPolymer}
+              onChangeText={setProdPolymer}
+              maxLength={30}
             />
+            {renderSuggestions(rateOptions.polymers, prodPolymer, setProdPolymer)}
 
-            <View style={styles.freeRow}>
-              <Switch value={prodFree} onValueChange={setProdFree} trackColor={{ true: GREEN }} />
-              <Text style={styles.sub}>Show to Free users</Text>
-            </View>
+            <Text style={styles.label}>Product form (optional)</Text>
+            <TextInput
+              style={styles.modalInput}
+              placeholder="e.g. Scrap"
+              value={prodForm}
+              onChangeText={setProdForm}
+              maxLength={30}
+            />
+            {renderSuggestions(rateOptions.productForms, prodForm, setProdForm)}
 
-            <View style={styles.modalBtns}>
-              <TouchableOpacity style={styles.cancelBtn} onPress={() => setModalOpen(false)}>
-                <Text style={styles.cancelText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.saveBtn, submittingForm && { opacity: 0.7 }]}
-                disabled={submittingForm}
-                onPress={saveProductRate}
-              >
-                <Text style={styles.buttonText}>{submittingForm ? 'Saving...' : 'Save'}</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
+            <Text style={styles.label}>Grade (optional)</Text>
+            <TextInput
+              style={styles.modalInput}
+              placeholder="e.g. Film"
+              value={prodGrade}
+              onChangeText={setProdGrade}
+              maxLength={30}
+            />
+            {renderSuggestions(rateOptions.grades, prodGrade, setProdGrade)}
+          </>
+        ) : isEditingOther ? (
+          <>
+            <Text style={styles.label}>Product Name</Text>
+            <TextInput
+              style={styles.modalInput}
+              placeholder="e.g. Copper Scrap, Iron HMS"
+              value={prodName}
+              onChangeText={setProdName}
+              maxLength={30}
+            />
+            {!editingItem && (
+              <>
+                <Text style={styles.label}>Type (optional)</Text>
+                <TextInput
+                  style={styles.modalInput}
+                  placeholder="e.g. Heavy melting"
+                  value={prodType}
+                  onChangeText={setProdType}
+                  maxLength={30}
+                />
+              </>
+            )}
+          </>
+        ) : (
+          <Text style={styles.sub}>
+            {editingItem?.polymer} · {editingItem?.product_form} ({editingItem?.grade})
+          </Text>
+        )}
+
+        <Text style={styles.label}>Unit</Text>
+        <View style={styles.unitRow}>
+          {(['kg', 'tonne'] as const).map((u) => (
+            <TouchableOpacity
+              key={u}
+              style={[styles.unitChip, prodUnit === u && styles.unitChipOn]}
+              onPress={() => setProdUnit(u)}
+            >
+              <Text style={[styles.unitText, prodUnit === u && styles.unitTextOn]}>{u}</Text>
+            </TouchableOpacity>
+          ))}
         </View>
-      </Modal>
+
+        <Text style={styles.label}>Rate (₹ per {prodUnit})</Text>
+        <TextInput
+          style={styles.modalInput}
+          placeholder="0.00"
+          keyboardType="decimal-pad"
+          value={prodRate}
+          editable={!autoOn}
+          onChangeText={setProdRate}
+        />
+
+        <View style={styles.freeRow}>
+          <Switch value={prodFree} onValueChange={setProdFree} trackColor={{ true: GREEN }} />
+          <Text style={styles.sub}>Show to Free users</Text>
+        </View>
+
+        <View style={styles.modalBtns}>
+          <TouchableOpacity style={styles.cancelBtn} onPress={() => setModalOpen(false)}>
+            <Text style={styles.cancelText}>Cancel</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.saveBtn, submittingForm && { opacity: 0.7 }]}
+            disabled={submittingForm}
+            onPress={saveProductRate}
+          >
+            <Text style={styles.buttonText}>{submittingForm ? 'Saving...' : 'Save'}</Text>
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
+    </View>
+  </View>
+</Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -555,7 +691,7 @@ modeTitle: { fontSize: 15, fontWeight: '700', color: GREEN },
     justifyContent: 'center',
     padding: 20,
   },
-  modalCard: { backgroundColor: '#FFF', borderRadius: 12, padding: 18 },
+modalCard: { backgroundColor: '#FFF', borderRadius: 12, padding: 18, maxHeight: '90%' },
   modalTitle: { fontSize: 17, fontWeight: '700', color: '#111', marginBottom: 12 },
   label: { fontSize: 12, fontWeight: '600', color: '#444', marginTop: 8, marginBottom: 4 },
   modalInput: {
@@ -582,4 +718,7 @@ modeTitle: { fontSize: 15, fontWeight: '700', color: GREEN },
   cancelBtn: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 8, backgroundColor: '#EEE' },
   cancelText: { color: '#333', fontWeight: '600' },
   saveBtn: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: 8, backgroundColor: GREEN },
+  suggestRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 },
+suggestChip: { borderWidth: 1, borderColor: '#CCC', borderRadius: 14, paddingHorizontal: 10, paddingVertical: 4, backgroundColor: '#F6F8F7' },
+suggestText: { fontSize: 12, color: '#333' },
 });

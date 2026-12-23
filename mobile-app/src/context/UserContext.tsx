@@ -18,6 +18,8 @@ Notifications.setNotificationHandler({
 const PRODUCTION_API_BASE_URL = 'https://scrap.codeone.in/api';
 const LOCAL_BACKEND_PORT = 4000;
 
+// EXPO_PUBLIC_API_BASE_URL=http://192.168.1.41:4000/api
+
 function resolveApiBaseUrl(): string {
   // Set via eas.json (preview/production) or a local .env override (EXPO_PUBLIC_API_BASE_URL).
   const envUrl = process.env.EXPO_PUBLIC_API_BASE_URL?.trim();

@@ -140,9 +140,9 @@ export default function RatesScreen() {
               <View style={styles.row}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.name}>
-                    {r.polymer} · {r.productForm}
+                    {r.polymer} · {r.productForm && r.productForm !== '-' ? ` · ${r.productForm}` : ''}
                   </Text>
-                  <Text style={styles.sub}>{r.grade}</Text>
+                 {r.grade && r.grade !== '-' ? <Text style={styles.sub}>{r.grade}</Text> : null}
                   <Text style={styles.sub}>Updated {new Date(r.updatedAt).toLocaleString()}</Text>
                   {r.isOld && <Text style={styles.old}>Old rate</Text>}
                 </View>

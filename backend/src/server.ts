@@ -415,6 +415,27 @@ const OFFER_OPTIONS = {
   units: ['kg', 'tonne'],
   validDays: [7, 15, 30],
 };
+
+// Plastic choices for the Post form: your fixed lists + anything the admin added in Rates
+async function plasticChoices() {
+  const fromRates = async (column: 'polymer' | 'product_form' | 'grade'): Promise<string[]> => {
+    const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT DISTINCT TRIM(${column}) AS v FROM rate_items
+       WHERE active = 1 AND category = 'plastic' AND ${column} IS NOT NULL AND TRIM(${column}) NOT IN ('', '-')
+       ORDER BY v`
+    );
+    return rows.map((r) => String(r.v));
+  };
+  const merge = (base: string[], extra: string[]) => {
+    const seen = new Set(base.map((b) => b.toLowerCase()));
+    return [...base, ...extra.filter((e) => !seen.has(e.toLowerCase()))];
+  };
+  return {
+    polymers: merge(OFFER_OPTIONS.polymers, await fromRates('polymer')),
+    productForms: merge(OFFER_OPTIONS.productForms, await fromRates('product_form')),
+    grades: merge(OFFER_OPTIONS.grades, await fromRates('grade')),
+  };
+}
 // Limits will come from the plans later (SRD 9)
 const FREE_OFFER_LIMIT = 3;
 const SUBSCRIBER_OFFER_LIMIT = 20;
@@ -1223,14 +1244,18 @@ app.post('/api/auth/forgot-pin/reset', async (req: Request, res: Response) => {
 //   });
 // });
 // Dropdown values + the user's plan and limits
-app.get('/api/offers/options', requireUser, (_req: Request, res: Response) => {
+app.get('/api/offers/options', requireUser, async (_req: Request, res: Response) => {
   const plan = res.locals.plan as PlanInfo;
+  const choices = await plasticChoices().catch(() => OFFER_OPTIONS);
   res.json({
     ...OFFER_OPTIONS,
+    polymers: choices.polymers,
+    productForms: choices.productForms,
+    grades: choices.grades,
     validDays: plan.validityOptions,
     isSubscriber: res.locals.isSubscriber,
     offerLimit: plan.activeOfferLimit,
-      canPost: plan.features.post_offers === true,
+    canPost: plan.features.post_offers === true,
     photosPerOffer: plan.photosPerOffer,
     planName: plan.name,
   });
@@ -1401,11 +1426,12 @@ if (plan.features.post_offers !== true) {
   const validDays = Number(b.validDays);
 
   const fail = (error: string) => res.status(400).json({ error });
+  const choices = await plasticChoices().catch(() => OFFER_OPTIONS);
 
   if (offerType !== 'buy' && offerType !== 'sell') return fail('Choose Buy or Sell.');
-  if (!OFFER_OPTIONS.polymers.includes(polymer)) return fail('Choose a polymer.');
-  if (!OFFER_OPTIONS.productForms.includes(productForm)) return fail('Choose a product form.');
-  if (!OFFER_OPTIONS.grades.includes(grade)) return fail('Choose a grade.');
+  if (!choices.polymers.includes(polymer)) return fail('Choose a polymer.');
+  if (!choices.productForms.includes(productForm)) return fail('Choose a product form.');
+  if (!choices.grades.includes(grade)) return fail('Choose a grade.');
   if (!OFFER_OPTIONS.colours.includes(colour)) return fail('Choose a colour.');
   if (!state || !city) return fail('State and city are required.');
   if (!/^\d+(\.\d{1,2})?$/.test(quantity) || Number(quantity) <= 0) {
@@ -1804,6 +1830,7 @@ app.put('/api/offers/:id', requireUser, async (req: Request, res: Response) => {
       const qualityNotes = String(b.qualityNotes ?? '').trim();
 
       const fail = (error: string) => res.status(400).json({ error });
+      const choices = await plasticChoices().catch(() => OFFER_OPTIONS);
       if (offerType !== 'buy' && offerType !== 'sell') return fail('Choose Buy or Sell.');
       if (!OFFER_OPTIONS.polymers.includes(polymer)) return fail('Choose a polymer.');
       if (!OFFER_OPTIONS.productForms.includes(productForm)) return fail('Choose a product form.');
@@ -2620,7 +2647,8 @@ app.get('/api/rates', requireUser, async (_req: Request, res: Response) => {
     if (!seeAll) {
       const [c] = await db.query<RowDataPacket[]>(
         `SELECT COUNT(*) AS n FROM rate_items
-         WHERE active = 1 AND current_rate IS NOT NULL AND show_to_free = 0`
+         WHERE active = 1 AND current_rate IS NOT NULL AND show_to_free = 0 ${prefSql}`,
+        prefParams
       );
       lockedCount = Number(c[0].n);
     }

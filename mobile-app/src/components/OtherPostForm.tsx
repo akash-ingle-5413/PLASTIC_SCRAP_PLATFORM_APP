@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -99,6 +99,7 @@ export default function OtherPostForm({ options, onBack, editId, initial, onSave
   const [errors, setErrors] = useState<Errors>({});
   const [posting, setPosting] = useState(false);
   const [photos, setPhotos] = useState<string[]>([]);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   const validate = () => {
     const e: Errors = {};
@@ -163,12 +164,25 @@ export default function OtherPostForm({ options, onBack, editId, initial, onSave
   return;
 }
 
+setPhotos([]);
+setProductName('');
+setProductType('');
+setQuantity('');
+setPrice('');
+setNegotiable(false);
+setPaymentTerms('');
+setNotes('');
+setErrors({});
+
 Alert.alert(
   'Offer Published',
   (data?.note ?? 'Your offer is now live.') + photoNote + '\n\nDo you want to post another offer?',
   [
     { text: 'No', style: 'cancel', onPress: onBack },
-    { text: 'Yes' },
+    {
+      text: 'Yes',
+      onPress: () => scrollRef.current?.scrollTo({ y: 0, animated: true }),
+    },
   ],
   { cancelable: false }
 );
@@ -184,7 +198,7 @@ Alert.alert(
       style={styles.flex}
             behavior="padding"
     >
-      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+     <ScrollView ref={scrollRef} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <TouchableOpacity onPress={onBack}>
           <Text style={styles.backText}>{editId ? '← Close' : '← Change product type'}</Text>
         </TouchableOpacity>

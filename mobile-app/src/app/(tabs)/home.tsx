@@ -400,7 +400,7 @@ const materialFilters = [
           <TouchableOpacity key={r.id} style={styles.rateCard} onPress={() => router.push('/rates')}>
             <View style={styles.rateLeft}>
               <Text style={styles.rateMaterial}>
-                {r.polymer} {r.productForm}
+                {r.polymer} {r.productForm && r.productForm !== '-' ? ` ${r.productForm}` : ''}
               </Text>
             </View>
             <View style={styles.rateRight}>
@@ -467,11 +467,11 @@ const materialFilters = [
                   </Text>
                 </View>
                 <Text style={styles.rateMaterial}>
-                  {offer.polymer} {offer.productForm}
+                  {offer.polymer} {offer.productForm && offer.productForm !== '-' ? ` ${offer.productForm}` : ''}
                 </Text>
               </View>
               <Text style={styles.rateMeta}>
-                {offer.grade} • {offer.city} • {timeAgo(offer.postedAt)}
+                {offer.grade && offer.grade !== '-' ? `${offer.grade} • ` : ''} {offer.city} • {timeAgo(offer.postedAt)}
               </Text>
             </View>
 
