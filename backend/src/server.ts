@@ -3943,7 +3943,8 @@ app.get('/api/admin/subscribers/:id', async (req: Request, res: Response) => {
     const [rows] = await db.query<RowDataPacket[]>(
       `SELECT id, full_name, firm_name, mobile, email, business_type, city, state,
               account_status, block_reason, verification_status, must_change_pin,
-              active_device_id, plan_expires_at, terms_accepted_at, created_at
+                          active_device_id, plan_expires_at, terms_accepted_at, created_at,
+              (SELECT name FROM plans WHERE plans.id = users.plan_id) AS plan_name
        FROM users
        WHERE id = ? AND account_type = 'subscriber'
        AND (block_reason IS NULL OR block_reason <> 'Account deleted by user')
