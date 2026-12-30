@@ -1,0 +1,65 @@
+{
+  "nav": {
+    "about": "About",
+    "features": "Features",
+    "how": "How It Works",
+    "faq": "FAQ",
+    "contact": "Contact"
+  },
+  "hero": {
+    "title": "Buy and sell plastic scrap directly",
+    "subtitle": "ScrapWala connects recyclers, traders, suppliers and manufacturers. No commission on trades.",
+    "download": "Coming Soon on Android",
+    "downloadNow": "Download the App"
+  },
+  "about": {
+    "title": "About ScrapWala",
+    "text": "ScrapWala is a business marketplace by CodeOne. It helps scrap businesses find each other, post offers and stay updated with market information. Buyers and sellers deal directly.",
+    "whoTitle": "Who is it for?",
+    "recycler": "Recyclers",
+    "trader": "Traders and Suppliers",
+    "manufacturer": "Manufacturers"
+  },
+  "features": {
+    "title": "What you can do in the app",
+    "offers": { "title": "Buy and Sell Offers", "text": "Post what you want to buy or sell, with product details and photos. Browse offers for plastic scrap and other products." },
+    "commission": { "title": "No Commission", "text": "Deal directly with the other business. ScrapWala takes no share of your trade." },
+    "contact": { "title": "Call and WhatsApp", "text": "Contact the other party quickly by call or WhatsApp. Availability depends on your account type." },
+    "rates": { "title": "Daily Rates", "text": "Check scrap rates and see whether they went up or down before you decide your price." },
+    "news": { "title": "Scrap News", "text": "Read updates on prices, policy and the market in one place." },
+    "verified": { "title": "Business Verification", "text": "Submit your business details to get a Verified badge and help others trust you." },
+    "alerts": { "title": "Your Products and Alerts", "text": "Choose your products to see what matters to you. Get alerts about new offers, rates and your account." },
+    "ads": { "title": "Advertise", "text": "Submit an ad to promote your business inside the app." },
+    "help": { "title": "Help and Account Safety", "text": "Send a complaint and read the reply in the app. You can also reset a forgotten PIN or delete your account." }
+  },
+  "how": {
+    "title": "How it works",
+    "step1": { "title": "Register", "text": "Create your account with your business details and a 6-digit PIN." },
+    "step2": { "title": "Post or Browse", "text": "Post your own offer or search offers from others." },
+    "step3": { "title": "Deal Directly", "text": "Contact the other party and agree on the deal yourselves." }
+  },
+  "faq": {
+    "title": "Frequently Asked Questions",
+    "q1": "Does ScrapWala take commission?",
+    "a1": "No. ScrapWala takes no commission on trades between buyers and sellers.",
+    "q2": "Can I post products other than plastic?",
+    "a2": "Yes. You can also post other products such as iron, copper or paper.",
+    "q3": "What if I forget my PIN?",
+    "a3": "You can reset it with a code sent to your email, or ask the admin team for help.",
+    "q4": "Are all features available to every account?",
+    "a4": "Some features depend on your account type. The app shows what is available to you.",
+    "q5": "How do I delete my account?",
+    "a5": "Open the Account tab in the app and tap Delete My Account. Some conditions may apply."
+  },
+  "contact": {
+    "title": "Contact Us",
+    "address": "Address",
+    "email": "Email",
+    "phone": "Phone"
+  },
+  "footer": {
+    "terms": "Terms",
+    "privacy": "Privacy Policy",
+    "rights": "All rights reserved."
+  }
+}
